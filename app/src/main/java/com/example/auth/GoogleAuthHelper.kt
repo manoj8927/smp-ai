@@ -15,6 +15,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -30,6 +31,24 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val TAG = "Auth"
+
+/**
+ * Firebase is optional: the app is built without google-services.json
+ * (MissingGoogleServicesStrategy.WARN), so no FirebaseApp may be
+ * initialized. Every Firebase.auth / FirebaseAuth.getInstance() access
+ * throws IllegalStateException ("Default FirebaseApp is not initialized")
+ * in that case, which used to crash the app right after the splash
+ * screen. Guard all such access behind these helpers so Guest Mode
+ * works with no Firebase configuration at all.
+ */
+fun isFirebaseConfigured(context: Context): Boolean =
+    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+
+fun safeCurrentUser(): FirebaseUser? =
+    runCatching { Firebase.auth.currentUser }.getOrNull()
+
+fun authStateFlowOrNull(): Flow<FirebaseUser?>? =
+    runCatching { Firebase.auth.authStateFlow() }.getOrNull()
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -52,7 +71,11 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    val existing = Firebase.auth.currentUser
+    if (!isFirebaseConfigured(context)) {
+        onUnauthenticated()
+        return
+    }
+    val existing = safeCurrentUser()
     if (existing != null) {
         onAuthSuccess(existing)
         return
@@ -108,6 +131,10 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    if (!isFirebaseConfigured(context)) {
+        onAuthError("Google Sign-In is not configured. Add Firebase google-services.json or set GOOGLE_WEB_CLIENT_ID.")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
         return
@@ -163,7 +190,7 @@ fun signOut(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }

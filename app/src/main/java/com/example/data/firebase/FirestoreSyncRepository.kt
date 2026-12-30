@@ -3,6 +3,7 @@ package com.example.data.firebase
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -28,11 +29,17 @@ class FirestoreSyncRepository private constructor(
         )
     })
 
-    private val db: FirebaseFirestore by lazy { dbProvider() }
-    private val auth by lazy { Firebase.auth }
+    // Null-safe: with no google-services.json there is no FirebaseApp
+    // and FirebaseFirestore.getInstance() / Firebase.auth both throw.
+    // A missing Firebase makes cloud sync a no-op failure, never a crash.
+    private val db: FirebaseFirestore? by lazy { runCatching { dbProvider() }.getOrNull() }
+    private val auth: FirebaseAuth? by lazy { runCatching { Firebase.auth }.getOrNull() }
+
+    private val firestore: FirebaseFirestore
+        get() = db ?: throw IllegalStateException("Firebase is not configured")
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -41,10 +48,10 @@ class FirestoreSyncRepository private constructor(
         email: String?,
         photoUrl: String?
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val uid = auth?.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
             val existing = docRef.get().await()
             val safeName = displayName.trim().ifBlank { "Studio User" }.take(80)
             if (existing.exists()) {
@@ -80,7 +87,7 @@ class FirestoreSyncRepository private constructor(
         check(uid == userId) { "User mismatch" }
         val path = "users/$uid/conversations"
         emitAll(
-            db.collection("users").document(uid).collection("conversations")
+            firestore.collection("users").document(uid).collection("conversations")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -94,7 +101,7 @@ class FirestoreSyncRepository private constructor(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
+                    if (toLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.LIST, path)
                     }
                     throw error
@@ -111,11 +118,11 @@ class FirestoreSyncRepository private constructor(
         lastMessagePreview: String,
         messageCount: Int
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeId = sanitizeId(conversationId)
         val path = "users/$uid/conversations/$safeId"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
                 .collection("conversations").document(safeId)
             val existing = docRef.get().await()
             val safeTitle = title.trim().ifBlank { "New Chat" }.take(160)
@@ -158,11 +165,11 @@ class FirestoreSyncRepository private constructor(
     }
 
     suspend fun deleteConversation(conversationId: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeId = sanitizeId(conversationId)
         val path = "users/$uid/conversations/$safeId"
         return try {
-            val convRef = db.collection("users").document(uid)
+            val convRef = firestore.collection("users").document(uid)
                 .collection("conversations").document(safeId)
             val msgs = convRef.collection("messages").get().await()
             for (doc in msgs.documents) {
@@ -187,12 +194,12 @@ class FirestoreSyncRepository private constructor(
         modelId: String,
         feedback: String
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeConvId = sanitizeId(conversationId)
         val safeMsgId = sanitizeId(messageId)
         val path = "users/$uid/conversations/$safeConvId/messages/$safeMsgId"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
                 .collection("conversations").document(safeConvId)
                 .collection("messages").document(safeMsgId)
             val existing = docRef.get().await()
@@ -232,11 +239,11 @@ class FirestoreSyncRepository private constructor(
     }
 
     suspend fun fetchMessages(conversationId: String): Result<List<MessageDoc>> {
-        val uid = auth.currentUser?.uid ?: return Result.success(emptyList())
+        val uid = auth?.currentUser?.uid ?: return Result.success(emptyList())
         val safeConvId = sanitizeId(conversationId)
         val path = "users/$uid/conversations/$safeConvId/messages"
         return try {
-            val snap = db.collection("users").document(uid)
+            val snap = firestore.collection("users").document(uid)
                 .collection("conversations").document(safeConvId)
                 .collection("messages")
                 .get().await()
@@ -259,7 +266,7 @@ class FirestoreSyncRepository private constructor(
         check(uid == userId) { "User mismatch" }
         val path = "users/$uid/memories"
         emitAll(
-            db.collection("users").document(uid).collection("memories")
+            firestore.collection("users").document(uid).collection("memories")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -273,7 +280,7 @@ class FirestoreSyncRepository private constructor(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
+                    if (toLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.LIST, path)
                     }
                     throw error
@@ -287,11 +294,11 @@ class FirestoreSyncRepository private constructor(
         content: String,
         category: String
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeId = sanitizeId(memoryId)
         val path = "users/$uid/memories/$safeId"
         return try {
-            val docRef = db.collection("users").document(uid)
+            val docRef = firestore.collection("users").document(uid)
                 .collection("memories").document(safeId)
             val existing = docRef.get().await()
             val safeTitle = title.trim().ifBlank { "Memory" }.take(120)
@@ -328,11 +335,11 @@ class FirestoreSyncRepository private constructor(
     }
 
     suspend fun deleteMemory(memoryId: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeId = sanitizeId(memoryId)
         val path = "users/$uid/memories/$safeId"
         return try {
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .collection("memories").document(safeId)
                 .delete().await()
             Result.success(Unit)
@@ -354,7 +361,7 @@ class FirestoreSyncRepository private constructor(
         status: String,
         remoteUrl: String?
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val safeId = sanitizeId(mediaId)
         val path = "users/$uid/mediaHistory/$safeId"
         return try {
@@ -372,7 +379,7 @@ class FirestoreSyncRepository private constructor(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null } as Map<String, Any>
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .collection("mediaHistory").document(safeId)
                 .set(payload).await()
             Result.success(Unit)
@@ -385,10 +392,10 @@ class FirestoreSyncRepository private constructor(
     }
 
     suspend fun clearAllUserData(): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val uid = auth?.currentUser?.uid ?: return Result.success(Unit)
         val path = "users/$uid"
         return try {
-            val userDoc = db.collection("users").document(uid)
+            val userDoc = firestore.collection("users").document(uid)
             val convs = userDoc.collection("conversations").get().await()
             for (conv in convs.documents) {
                 val msgs = conv.reference.collection("messages").get().await()

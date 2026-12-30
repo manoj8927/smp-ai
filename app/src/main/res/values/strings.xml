@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">SMP AI Studio</string>
+    <string name="app_version_label">Version 1.0</string>
+    <string name="developer_brand">𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵 ⚡</string>
+    <string name="tagline">Next-Gen Multi-Provider AI Studio</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="continue_guest">Continue in Guest Mode</string>
+    <string name="guest_mode_label">Guest Mode (Local Encrypted)</string>
+    <string name="new_chat">New Chat</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_chat">AI Chat</string>
+    <string name="nav_image_studio">Image Studio</string>
+    <string name="nav_video_studio">Video Studio</string>
+    <string name="nav_voice_studio">Voice Studio</string>
+    <string name="nav_ai_tools">AI Tools</string>
+    <string name="nav_providers">AI Providers</string>
+    <string name="nav_memory">Memory &amp; History</string>
+    <string name="nav_settings">Settings</string>
+</resources>

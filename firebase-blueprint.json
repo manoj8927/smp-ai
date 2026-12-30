@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile for SMP AI Studio.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Optional user email" },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "AI Chat conversation metadata scoped to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Conversation title" },
+        "providerId": { "type": "string", "description": "Active AI provider ID" },
+        "modelId": { "type": "string", "description": "Active AI model ID" },
+        "pinned": { "type": "boolean", "description": "Whether conversation is pinned" },
+        "lastMessagePreview": { "type": "string", "description": "Short preview of latest message" },
+        "messageCount": { "type": "integer", "description": "Number of messages in conversation" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "title", "providerId", "modelId", "pinned", "lastMessagePreview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a user's conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "conversationId": { "type": "string", "description": "Parent conversation ID" },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"], "description": "Message role" },
+        "content": { "type": "string", "description": "Markdown message body" },
+        "providerId": { "type": "string", "description": "Provider that generated message" },
+        "modelId": { "type": "string", "description": "Model ID used" },
+        "feedback": { "type": "string", "enum": ["none", "like", "dislike"], "description": "User reaction" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "conversationId", "role", "content", "providerId", "modelId", "feedback", "createdAt", "updatedAt"]
+    },
+    "MemoryEntry": {
+      "title": "MemoryEntry",
+      "description": "Persistent user preference or context memory item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Memory short label" },
+        "content": { "type": "string", "description": "Memory instruction or fact" },
+        "category": { "type": "string", "description": "Category tag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "title", "content", "category", "createdAt", "updatedAt"]
+    },
+    "MediaRecord": {
+      "title": "MediaRecord",
+      "description": "Metadata for generated images or videos.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "mediaType": { "type": "string", "enum": ["image", "video"], "description": "Generated media kind" },
+        "prompt": { "type": "string", "description": "Prompt used" },
+        "providerId": { "type": "string", "description": "Provider ID" },
+        "modelId": { "type": "string", "description": "Model ID" },
+        "aspectRatio": { "type": "string", "description": "Aspect ratio" },
+        "status": { "type": "string", "enum": ["completed", "failed"], "description": "Generation status" },
+        "remoteUrl": { "type": "string", "description": "Optional remote HTTPS URL if applicable" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "mediaType", "prompt", "providerId", "modelId", "aspectRatio", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile document."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User-isolated AI chat conversations."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user's conversation."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryEntry" },
+      "description": "User-isolated persistent AI memory entries."
+    },
+    "/users/{userId}/mediaHistory/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaRecord" },
+      "description": "User-isolated image and video studio history metadata."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SMP AI Studio",
+  "description": "Futuristic multi-provider AI Android app featuring AI Chat, Image Studio, Video Studio, Voice Studio, AI Tools, and encrypted local + cloud history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

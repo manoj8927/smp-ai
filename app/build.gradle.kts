@@ -80,6 +80,17 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// CI/guest builds may not have the private Firebase google-services.json.
+// Provide a compile-time fallback only when that file is absent.
+// Set GOOGLE_WEB_CLIENT_ID in CI secrets to enable real Google Sign-In.
+if (!file("google-services.json").exists()) {
+  val webClientId = providers.gradleProperty("GOOGLE_WEB_CLIENT_ID")
+    .orElse(providers.environmentVariable("GOOGLE_WEB_CLIENT_ID"))
+    .orElse("")
+    .get()
+  android.defaultConfig.resValue("string", "default_web_client_id", webClientId)
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {

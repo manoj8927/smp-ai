@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalStudioAccent
+import com.example.ui.theme.LocalStudioSettings
 import kotlinx.coroutines.delay
 
 private sealed interface MarkdownBlock {
@@ -99,6 +100,13 @@ fun MarkdownMessageView(
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
     val accent = LocalStudioAccent.current
+    val settings = LocalStudioSettings.current
+    val animate = shouldAnimate(settings)
+    val cursorPhase = rememberConditionalInfinitePhase(
+        enabled = isStreaming && animate,
+        durationMillis = 700,
+        label = "stream_cursor"
+    )
 
     SelectionContainer(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,7 +120,8 @@ fun MarkdownMessageView(
                         )
                     }
                     is MarkdownBlock.TextBlock -> {
-                        val suffix = if (isStreaming && isLast) " ▍" else ""
+                        val showCursor = isStreaming && isLast && (!animate || kotlin.math.sin(cursorPhase.value) >= -0.2f)
+                        val suffix = if (showCursor) " ▍" else if (isStreaming && isLast) "  " else ""
                         val styled = remember(block.text, suffix, textColor, accent.gradientStart) {
                             renderInlineMarkdown(
                                 text = block.text + suffix,

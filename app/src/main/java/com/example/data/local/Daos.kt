@@ -73,6 +73,21 @@ interface ProviderConfigDao {
 }
 
 @Dao
+interface GatewayModelDao {
+    @Query("SELECT * FROM gateway_models WHERE accountId = :accountId ORDER BY providerId ASC, displayName ASC")
+    fun observeForAccount(accountId: String): Flow<List<CachedGatewayModelEntity>>
+
+    @Query("SELECT * FROM gateway_models WHERE providerId = :providerId ORDER BY displayName ASC")
+    suspend fun getForProvider(providerId: String): List<CachedGatewayModelEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(models: List<CachedGatewayModelEntity>)
+
+    @Query("DELETE FROM gateway_models WHERE providerId = :providerId")
+    suspend fun deleteForProvider(providerId: String)
+}
+
+@Dao
 interface MemoryDao {
     @Query("SELECT * FROM memories WHERE accountId = :accountId ORDER BY updatedAt DESC")
     fun observeMemories(accountId: String): Flow<List<MemoryEntity>>

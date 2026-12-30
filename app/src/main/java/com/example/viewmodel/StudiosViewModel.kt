@@ -191,6 +191,7 @@ class StudiosViewModel(
             _toolState.value = ToolRunState.Loading
             try {
                 val apiKey = repository.getDecryptedApiKey(provider.id)
+                val headers = repository.getDecryptedCustomHeaders(provider.id)
                 val buf = StringBuilder()
                 aiChatEngine.streamChat(
                     provider = provider,
@@ -199,7 +200,8 @@ class StudiosViewModel(
                     systemPrompt = systemInstruction,
                     history = emptyList(),
                     userPrompt = clean.ifBlank { "Analyze this image thoroughly." },
-                    imageAttachment = imageBitmap
+                    imageAttachment = imageBitmap,
+                    customHeaders = headers
                 ).collect { chunk ->
                     when (chunk) {
                         is StreamChunk.Thinking -> _toolState.value = ToolRunState.Loading
@@ -207,7 +209,14 @@ class StudiosViewModel(
                             buf.append(chunk.text)
                             _toolState.value = ToolRunState.Streaming(buf.toString())
                         }
-                        is StreamChunk.Done -> _toolState.value = ToolRunState.Success(chunk.fullText)
+                        is StreamChunk.Done -> {
+                            repository.recordProviderUsage(
+                                providerId = chunk.providerIdUsed.ifBlank { provider.id },
+                                promptTokens = chunk.promptTokens,
+                                completionTokens = chunk.completionTokens
+                            )
+                            _toolState.value = ToolRunState.Success(chunk.fullText)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -232,6 +241,7 @@ class StudiosViewModel(
             _voiceReplyState.value = ToolRunState.Loading
             try {
                 val apiKey = repository.getDecryptedApiKey(provider.id)
+                val headers = repository.getDecryptedCustomHeaders(provider.id)
                 val buf = StringBuilder()
                 aiChatEngine.streamChat(
                     provider = provider,
@@ -239,7 +249,8 @@ class StudiosViewModel(
                     modelId = modelId,
                     systemPrompt = "You are SMP AI Studio Voice Assistant. Reply naturally and concisely for spoken audio output without markdown formatting.",
                     history = emptyList(),
-                    userPrompt = clean
+                    userPrompt = clean,
+                    customHeaders = headers
                 ).collect { chunk ->
                     when (chunk) {
                         is StreamChunk.Thinking -> _voiceReplyState.value = ToolRunState.Loading
@@ -248,6 +259,11 @@ class StudiosViewModel(
                             _voiceReplyState.value = ToolRunState.Streaming(buf.toString())
                         }
                         is StreamChunk.Done -> {
+                            repository.recordProviderUsage(
+                                providerId = chunk.providerIdUsed.ifBlank { provider.id },
+                                promptTokens = chunk.promptTokens,
+                                completionTokens = chunk.completionTokens
+                            )
                             _voiceReplyState.value = ToolRunState.Success(chunk.fullText)
                             onFinalReplyReady(chunk.fullText)
                         }

@@ -220,7 +220,7 @@ fun HistoryScreen(
                         onClick = { selectedTab = tab },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SmpNeonPurple.copy(alpha = 0.25f),
-                            selectedLabelColor = SmpGlowCyan
+                            selectedLabelColor = accent.gradientStart
                         ),
                         label = { Text(tab.label) },
                         modifier = Modifier.testTag("history_tab_${tab.name.lowercase()}")
@@ -450,14 +450,17 @@ fun HistoryScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        val badgeAccent = if (isImage) SmpNeonPurple else SmpNeonPink
+                                        val badgeText = if (accent.isDark) Color.White else badgeAccent
                                         Surface(
                                             shape = RoundedCornerShape(50),
-                                            color = (if (isImage) SmpNeonPurple else SmpNeonPink).copy(alpha = 0.20f)
+                                            color = badgeAccent.copy(alpha = 0.20f),
+                                            contentColor = badgeText
                                         ) {
                                             Text(
                                                 text = if (isImage) "IMAGE" else "VIDEO ${media.durationSec}s",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
+                                                color = badgeText,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }

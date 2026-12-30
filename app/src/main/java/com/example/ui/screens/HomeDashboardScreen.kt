@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -65,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -83,6 +87,8 @@ import com.example.ui.components.GlassStudioCard
 import com.example.ui.components.ProviderStatusBadge
 import com.example.ui.components.SmpCrownLogo
 import com.example.ui.components.performStudioHaptic
+import com.example.ui.components.rememberConditionalInfinitePhase
+import com.example.ui.components.shouldAnimate
 import com.example.ui.theme.LocalStudioAccent
 import com.example.ui.theme.LocalStudioSettings
 import com.example.ui.theme.SmpElectricBlue
@@ -123,12 +129,33 @@ fun HomeDashboardScreen(
     val accent = LocalStudioAccent.current
     val settings = LocalStudioSettings.current
     val view = LocalView.current
-    var visible by remember { mutableStateOf(false) }
+    val animate = shouldAnimate(settings)
+
+    var visible by remember { mutableStateOf(!animate) }
+    var tilesVisible by remember { mutableStateOf(!animate) }
+    var recentVisible by remember { mutableStateOf(!animate) }
     var searchQuery by remember { mutableStateOf("") }
     var showMoreWorkspaces by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(animate) {
+        visible = true
+        if (animate) {
+            kotlinx.coroutines.delay(90L)
+            tilesVisible = true
+            kotlinx.coroutines.delay(100L)
+            recentVisible = true
+        } else {
+            tilesVisible = true
+            recentVisible = true
+        }
+    }
+
+    val floatPhaseState = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (3800 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(2000, 7500),
+        label = "home_tile_float"
+    )
 
     val heroName = remember(userDisplayName, isGuest) {
         when {
@@ -208,6 +235,7 @@ fun HomeDashboardScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
+                    contentColor = Color.White,
                     border = BorderStroke(
                         1.5.dp,
                         Brush.linearGradient(listOf(SmpGlowCyan, SmpNeonPurple, SmpNeonPink))
@@ -258,6 +286,7 @@ fun HomeDashboardScreen(
                                         },
                                         shape = RoundedCornerShape(50),
                                         color = Color.Transparent,
+                                        contentColor = Color.White,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .background(Brush.horizontalGradient(listOf(SmpElectricBlue, SmpNeonPurple)))
@@ -287,6 +316,7 @@ fun HomeDashboardScreen(
                                         onClick = onOpenModelSelector,
                                         shape = RoundedCornerShape(50),
                                         color = Color.White.copy(alpha = 0.14f),
+                                        contentColor = SmpGlowCyan,
                                         modifier = Modifier.testTag("home_active_model_card")
                                     ) {
                                         Text(
@@ -413,7 +443,7 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 2x3 Vivid Gradient Studio Grid (Exact Screen 2 layout & vibrant palette)
+        // 2x3 Vivid Gradient Studio Grid (Exact Screen 2 layout & vibrant palette + floating & icon motion)
         item {
             val tiles = listOf(
                 HomeGradientTile("Chat with AI", Icons.Rounded.ChatBubble, TileBlueStart, TileBlueEnd, "chat"),
@@ -423,57 +453,82 @@ fun HomeDashboardScreen(
                 HomeGradientTile("AI Tools", Icons.Rounded.Build, TileCyanStart, TileCyanEnd, "ai_tools"),
                 HomeGradientTile("More Tools\n→", Icons.Rounded.Apps, TileAmberStart, TileAmberEnd, "more_hub")
             )
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                tiles.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        pair.forEach { tile ->
-                            GlassStudioCard(
-                                cornerRadius = 20.dp,
-                                onClick = {
-                                    view.performStudioHaptic(settings)
-                                    if (tile.route == "more_hub") {
-                                        showMoreWorkspaces = true
-                                    } else {
-                                        onNavigateRoute(tile.route)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("studio_tile_${tile.route}")
-                            ) {
-                                Box(
+            AnimatedVisibility(
+                visible = tilesVisible,
+                enter = fadeIn() + slideInVertically(
+                    initialOffsetY = { it / 6 },
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                )
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    tiles.chunked(2).forEachIndexed { rowIndex, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            pair.forEachIndexed { colIndex, tile ->
+                                val tileIdx = rowIndex * 2 + colIndex
+                                GlassStudioCard(
+                                    cornerRadius = 20.dp,
+                                    enableTilt = true,
+                                    onClick = {
+                                        view.performStudioHaptic(settings)
+                                        if (tile.route == "more_hub") {
+                                            showMoreWorkspaces = true
+                                        } else {
+                                            onNavigateRoute(tile.route)
+                                        }
+                                    },
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Brush.linearGradient(listOf(tile.start, tile.end)))
-                                        .padding(horizontal = 14.dp, vertical = 16.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.White.copy(alpha = 0.22f),
-                                            modifier = Modifier.size(38.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = tile.icon,
-                                                    contentDescription = tile.title,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(21.dp)
-                                                )
+                                        .weight(1f)
+                                        .graphicsLayer {
+                                            if (animate) {
+                                                translationY = kotlin.math.sin(floatPhaseState.value + tileIdx * 0.85f) * 3.2f
                                             }
                                         }
-                                        Text(
-                                            text = tile.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        .testTag("studio_tile_${tile.route}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Brush.linearGradient(listOf(tile.start, tile.end)))
+                                            .padding(horizontal = 14.dp, vertical = 16.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                contentColor = Color.White,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .graphicsLayer {
+                                                        if (animate) {
+                                                            val s = 1f + 0.06f * kotlin.math.sin(floatPhaseState.value * 1.4f + tileIdx)
+                                                            scaleX = s
+                                                            scaleY = s
+                                                            rotationZ = kotlin.math.cos(floatPhaseState.value + tileIdx) * 5f
+                                                        }
+                                                    }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = tile.icon,
+                                                        contentDescription = tile.title,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(21.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = tile.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -627,31 +682,37 @@ fun HomeDashboardScreen(
             }
         } else {
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(recentImages.take(8), key = { it.id }) { img ->
-                        GlassStudioCard(
-                            onClick = { onNavigateRoute("image_studio") },
-                            modifier = Modifier.width(128.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(6.dp)) {
-                                if (!img.localFilePath.isNullOrBlank() && File(img.localFilePath).exists()) {
-                                    AsyncImage(
-                                        model = File(img.localFilePath),
-                                        contentDescription = img.prompt,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(14.dp))
+                AnimatedVisibility(
+                    visible = recentVisible,
+                    enter = fadeIn() + scaleIn(initialScale = 0.94f)
+                ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(recentImages.take(8), key = { it.id }) { img ->
+                            GlassStudioCard(
+                                enableTilt = true,
+                                onClick = { onNavigateRoute("image_studio") },
+                                modifier = Modifier.width(128.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(6.dp)) {
+                                    if (!img.localFilePath.isNullOrBlank() && File(img.localFilePath).exists()) {
+                                        AsyncImage(
+                                            model = File(img.localFilePath),
+                                            contentDescription = img.prompt,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                    }
+                                    Text(
+                                        text = img.prompt,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(Modifier.height(4.dp))
                                 }
-                                Text(
-                                    text = img.prompt,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }

@@ -246,6 +246,12 @@ class ChatViewModel(
         val effectiveSystemPrompt = settings.systemPrompt + memoryBlock
 
         val apiKey = repository.getDecryptedApiKey(provider.id)
+        val customHeaders = repository.getDecryptedCustomHeaders(provider.id)
+        val fallbackProvider = provider.fallbackProviderId?.let { repository.getProviderById(it) }
+        val fallbackApiKey = if (fallbackProvider != null) repository.getDecryptedApiKey(fallbackProvider.id) else ""
+        val fallbackHeaders = if (fallbackProvider != null) repository.getDecryptedCustomHeaders(fallbackProvider.id) else emptyList()
+        val fallbackModel = provider.fallbackModelId?.takeIf { it.isNotBlank() } ?: fallbackProvider?.defaultModelId
+
         val assistantMsgId = "msg_${System.currentTimeMillis()}"
         val buffer = StringBuilder()
         var resolvedModel = modelId
@@ -260,7 +266,13 @@ class ChatViewModel(
                 systemPrompt = effectiveSystemPrompt,
                 history = priorTurns,
                 userPrompt = userPrompt,
-                imageAttachment = attachmentBitmap
+                imageAttachment = attachmentBitmap,
+                customHeaders = customHeaders,
+                streaming = settings.streamingEnabled,
+                fallbackProvider = fallbackProvider,
+                fallbackApiKey = fallbackApiKey,
+                fallbackHeaders = fallbackHeaders,
+                fallbackModelId = fallbackModel
             ).collect { chunk ->
                 when (chunk) {
                     is StreamChunk.Thinking -> {
@@ -277,14 +289,25 @@ class ChatViewModel(
                     }
                     is StreamChunk.Done -> {
                         resolvedModel = chunk.modelUsed
+                        val usedProviderId = chunk.providerIdUsed.ifBlank { provider.id }
+                        val savedText = if (chunk.usedFallback) {
+                            "${chunk.fullText}\n\n_Routed via configured fallback (${resolvedModel})_"
+                        } else {
+                            chunk.fullText
+                        }
                         repository.saveMessage(
                             accountId = accountId,
                             conversationId = convId,
                             messageId = assistantMsgId,
                             role = "assistant",
-                            plainContent = chunk.fullText,
-                            providerId = provider.id,
+                            plainContent = savedText,
+                            providerId = usedProviderId,
                             modelId = resolvedModel
+                        )
+                        repository.recordProviderUsage(
+                            providerId = usedProviderId,
+                            promptTokens = chunk.promptTokens,
+                            completionTokens = chunk.completionTokens
                         )
                         _streamState.value = ChatStreamState.Idle
                     }

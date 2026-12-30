@@ -69,6 +69,7 @@ import com.example.auth.signOut
 import com.example.data.prefs.AccentPreset
 import com.example.data.prefs.AnimationIntensity
 import com.example.data.prefs.FontSizePreset
+import com.example.data.prefs.NeonGlowLevel
 import com.example.data.prefs.ThemeMode
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.components.CreatorAnimeAvatar
@@ -120,7 +121,9 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_lazy_column"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -288,10 +291,24 @@ fun SettingsScreen(
                         }
                     }
 
+                    val currentNeonPreset = NeonGlowLevel.fromIntensity(settings.neonIntensity)
                     Text(
-                        text = "Neon Glow Intensity: ${(settings.neonIntensity * 100).roundToInt()}%",
+                        text = "Neon Glow (${currentNeonPreset.label} • ${(settings.neonIntensity * 100).roundToInt()}%)",
                         style = MaterialTheme.typography.labelLarge
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NeonGlowLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = currentNeonPreset == level,
+                                onClick = {
+                                    view.performStudioHaptic(settings)
+                                    mainViewModel.updateNeonIntensity(level.intensity)
+                                },
+                                label = { Text(level.label) },
+                                modifier = Modifier.testTag("settings_neon_${level.name.lowercase()}")
+                            )
+                        }
+                    }
                     Slider(
                         value = settings.neonIntensity,
                         onValueChange = { mainViewModel.updateNeonIntensity(it) },
@@ -315,13 +332,13 @@ fun SettingsScreen(
             }
         }
 
-        // Animations & Haptics (Slow / Normal / Fast + Reduce Motion)
-        if (matches("animation", "speed", "motion", "haptic", "slow", "normal", "fast")) {
+        // Animations & Haptics (All Animations + Slow / Normal / Fast + Background + Particles + Reduce Motion)
+        if (matches("animation", "speed", "motion", "haptic", "slow", "normal", "fast", "background", "particle", "neon")) {
             item {
                 SettingsSectionCard(title = "Animations & Haptics", icon = Icons.Rounded.Animation) {
                     SettingsToggleRow(
-                        title = "Enable Animations",
-                        subtitle = "Neon aurora, spring cards & stream transitions",
+                        title = "All Animations",
+                        subtitle = "Master switch for UI motion, transitions & rings",
                         checked = settings.animationsEnabled,
                         onCheckedChange = {
                             view.performStudioHaptic(settings)
@@ -334,17 +351,44 @@ fun SettingsScreen(
                         AnimationIntensity.entries.forEach { intensity ->
                             FilterChip(
                                 selected = settings.animationIntensity == intensity,
-                                onClick = { mainViewModel.updateAnimationIntensity(intensity) },
+                                onClick = {
+                                    view.performStudioHaptic(settings)
+                                    mainViewModel.updateAnimationIntensity(intensity)
+                                },
                                 enabled = settings.animationsEnabled && !settings.reduceMotion,
-                                label = { Text(intensity.label) }
+                                label = { Text(intensity.label) },
+                                modifier = Modifier.testTag("settings_speed_${intensity.name.lowercase()}")
                             )
                         }
                     }
                     SettingsToggleRow(
+                        title = "Background Effects",
+                        subtitle = "Dynamic cosmic aurora gradients & light waves",
+                        checked = settings.backgroundEffectsEnabled,
+                        onCheckedChange = {
+                            view.performStudioHaptic(settings)
+                            mainViewModel.updateBackgroundEffectsEnabled(it)
+                        },
+                        testTag = "settings_bg_effects_switch"
+                    )
+                    SettingsToggleRow(
+                        title = "Particle Effects",
+                        subtitle = "Floating neon particles across studios & splash",
+                        checked = settings.particleEffectsEnabled,
+                        onCheckedChange = {
+                            view.performStudioHaptic(settings)
+                            mainViewModel.updateParticleEffectsEnabled(it)
+                        },
+                        testTag = "settings_particles_switch"
+                    )
+                    SettingsToggleRow(
                         title = "Reduce Motion",
                         subtitle = "Minimize continuous motion for accessibility",
                         checked = settings.reduceMotion,
-                        onCheckedChange = { mainViewModel.updateReduceMotion(it) },
+                        onCheckedChange = {
+                            view.performStudioHaptic(settings)
+                            mainViewModel.updateReduceMotion(it)
+                        },
                         testTag = "settings_reduce_motion_switch"
                     )
                     SettingsToggleRow(
@@ -493,7 +537,7 @@ fun SettingsScreen(
                         text = "Developer: 𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵 ⚡",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SmpGlowCyan,
+                        color = accent.gradientStart,
                         modifier = Modifier.testTag("developer_branding_text")
                     )
                 }

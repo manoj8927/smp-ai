@@ -8,6 +8,15 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +81,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.ai.AiProvider
@@ -78,7 +90,11 @@ import com.example.ui.components.GlassStudioCard
 import com.example.ui.components.GradientNeonButton
 import com.example.ui.components.ShimmerLoadingCard
 import com.example.ui.components.SmpCrownLogo
+import com.example.ui.components.StudioAnimatedToast
+import com.example.ui.components.ToastTone
 import com.example.ui.components.performStudioHaptic
+import com.example.ui.components.rememberConditionalInfinitePhase
+import com.example.ui.components.shouldAnimate
 import com.example.ui.theme.LocalStudioAccent
 import com.example.ui.theme.LocalStudioSettings
 import com.example.ui.theme.SmpElectricBlue
@@ -134,6 +150,15 @@ fun ImageStudioScreen(
     var selectedStyle by remember { mutableStateOf<ImageStyleOption?>(ImageStyleOption.REALISTIC) }
     var referenceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var saveFeedback by remember { mutableStateOf<String?>(null) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewFilePath by remember { mutableStateOf<String?>(null) }
+    var previewTitle by remember { mutableStateOf("") }
+    val animate = shouldAnimate(settings)
+    val styleBorderPhase = rememberConditionalInfinitePhase(
+        enabled = animate && selectedStyle != null,
+        durationMillis = 2400,
+        label = "style_border_flow"
+    )
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -152,11 +177,12 @@ fun ImageStudioScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // Screen 4 Header with Crown
         item {
             Row(
@@ -322,10 +348,27 @@ fun ImageStudioScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(ImageStyleOption.entries) { style ->
                         val selected = selectedStyle == style
+                        val cardScale by animateFloatAsState(
+                            targetValue = if (selected && animate) 1.07f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                            label = "style_scale"
+                        )
+                        val animatedBorderBrush = if (selected) {
+                            val shift = kotlin.math.sin(styleBorderPhase.value) > 0f
+                            Brush.linearGradient(
+                                if (shift) listOf(SmpGlowCyan, SmpNeonPurple, SmpNeonPink)
+                                else listOf(SmpNeonPink, SmpElectricBlue, SmpGlowCyan)
+                            )
+                        } else null
+
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .width(78.dp)
+                                .graphicsLayer {
+                                    scaleX = cardScale
+                                    scaleY = cardScale
+                                }
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
                                     view.performStudioHaptic(settings)
@@ -339,8 +382,9 @@ fun ImageStudioScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(Brush.linearGradient(listOf(style.colorStart, style.colorEnd)))
                                     .then(
-                                        if (selected) Modifier.border(2.5.dp, Color.White, RoundedCornerShape(16.dp))
-                                        else Modifier
+                                        if (animatedBorderBrush != null) {
+                                            Modifier.border(2.5.dp, animatedBorderBrush, RoundedCornerShape(16.dp))
+                                        } else Modifier
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -372,24 +416,42 @@ fun ImageStudioScreen(
                     ShimmerLoadingCard(height = 240.dp, label = "Synthesizing high-resolution artwork...")
                 }
                 is ImageStudioState.Success -> {
-                    GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Image(
-                                bitmap = st.bitmap.asImageBitmap(),
-                                contentDescription = st.prompt,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 360.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                            )
-                            Text(
-                                text = "${st.modelId} • ${st.prompt}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    var revealed by remember(st.bitmap) { mutableStateOf(!animate) }
+                    androidx.compose.runtime.LaunchedEffect(st.bitmap) { revealed = true }
+                    AnimatedVisibility(
+                        visible = revealed,
+                        enter = scaleIn(
+                            initialScale = 0.88f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+                        ) + fadeIn(tween(if (animate) 300 else 0))
+                    ) {
+                        GlassStudioCard(
+                            highlightBorder = true,
+                            enableTilt = true,
+                            onClick = {
+                                previewBitmap = st.bitmap
+                                previewFilePath = null
+                                previewTitle = st.prompt
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Image(
+                                    bitmap = st.bitmap.asImageBitmap(),
+                                    contentDescription = st.prompt,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 360.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                )
+                                Text(
+                                    text = "${st.modelId} • ${st.prompt} (Tap to expand)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = {
@@ -439,11 +501,13 @@ fun ImageStudioScreen(
                             }
                         }
                     }
+                    }
                 }
                 is ImageStudioState.Error -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.error,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
@@ -464,7 +528,17 @@ fun ImageStudioScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(history, key = { it.id }) { item ->
-                        GlassStudioCard(modifier = Modifier.width(164.dp)) {
+                        GlassStudioCard(
+                            enableTilt = true,
+                            onClick = {
+                                if (!item.localFilePath.isNullOrBlank() && File(item.localFilePath).exists()) {
+                                    previewBitmap = null
+                                    previewFilePath = item.localFilePath
+                                    previewTitle = item.prompt
+                                }
+                            },
+                            modifier = Modifier.width(164.dp)
+                        ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 if (!item.localFilePath.isNullOrBlank() && File(item.localFilePath).exists()) {
                                     AsyncImage(
@@ -501,6 +575,91 @@ fun ImageStudioScreen(
                                     color = accent.gradientStart,
                                     maxLines = 1
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+        StudioAnimatedToast(
+            message = saveFeedback,
+            tone = if (saveFeedback?.contains("failed", ignoreCase = true) == true) ToastTone.ERROR else ToastTone.SUCCESS,
+            onDismiss = { saveFeedback = null },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        if (previewBitmap != null || previewFilePath != null) {
+            Dialog(
+                onDismissRequest = {
+                    previewBitmap = null
+                    previewFilePath = null
+                },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                var zoomVisible by remember { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(Unit) { zoomVisible = true }
+                AnimatedVisibility(
+                    visible = zoomVisible,
+                    enter = scaleIn(
+                        initialScale = 0.80f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+                    ) + fadeIn(tween(240)),
+                    exit = scaleOut(targetScale = 0.85f) + fadeOut(tween(180))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.94f))
+                            .clickable {
+                                previewBitmap = null
+                                previewFilePath = null
+                            }
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap!!.asImageBitmap(),
+                                    contentDescription = previewTitle,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(22.dp))
+                                )
+                            } else if (previewFilePath != null) {
+                                AsyncImage(
+                                    model = File(previewFilePath!!),
+                                    contentDescription = previewTitle,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(22.dp))
+                                )
+                            }
+                            if (previewTitle.isNotBlank()) {
+                                Text(
+                                    text = previewTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                previewBitmap = null
+                                previewFilePath = null
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Close Preview", color = Color.White)
                             }
                         }
                     }

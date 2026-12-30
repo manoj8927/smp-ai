@@ -130,7 +130,7 @@ fun AboutScreen(
                 Text(
                     text = "Think • Create • Innovate",
                     style = MaterialTheme.typography.titleMedium,
-                    color = SmpGlowCyan,
+                    color = accent.gradientStart,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(6.dp))

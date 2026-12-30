@@ -30,6 +30,20 @@ enum class AnimationIntensity(val label: String, val speedMultiplier: Float) {
     HIGH("Fast", 1.45f)
 }
 
+enum class NeonGlowLevel(val label: String, val intensity: Float) {
+    LOW("Low", 0.55f),
+    MEDIUM("Medium", 1.0f),
+    HIGH("High", 1.4f);
+
+    companion object {
+        fun fromIntensity(value: Float): NeonGlowLevel = when {
+            value < 0.78f -> LOW
+            value > 1.2f -> HIGH
+            else -> MEDIUM
+        }
+    }
+}
+
 enum class FontSizePreset(val label: String, val scale: Float) {
     SMALL("Compact", 0.90f),
     NORMAL("Default", 1.0f),
@@ -41,6 +55,8 @@ data class StudioSettings(
     val accentPreset: AccentPreset = AccentPreset.SMP_NEON,
     val animationsEnabled: Boolean = true,
     val animationIntensity: AnimationIntensity = AnimationIntensity.MEDIUM,
+    val backgroundEffectsEnabled: Boolean = true,
+    val particleEffectsEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val neonIntensity: Float = 1.0f,
     val hapticsEnabled: Boolean = true,
@@ -53,6 +69,7 @@ data class StudioSettings(
     val guestModeEnabled: Boolean = false,
     val activeProviderId: String = "firebase_gemini",
     val activeModelId: String = "gemini-4-hydrogen",
+    val streamingEnabled: Boolean = true,
     val systemPrompt: String = "You are SMP AI Studio, a brilliant, concise, and helpful AI assistant built by Sanjoy Tech.",
     val voiceLanguageTag: String = "en-US",
     val voiceSpeechRate: Float = 1.0f,
@@ -65,6 +82,8 @@ class AppSettingsDataStore(private val context: Context) {
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
         val ANIMATION_INTENSITY = stringPreferencesKey("animation_intensity")
+        val BACKGROUND_EFFECTS = booleanPreferencesKey("background_effects_enabled")
+        val PARTICLE_EFFECTS = booleanPreferencesKey("particle_effects_enabled")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         val NEON_INTENSITY = floatPreferencesKey("neon_intensity")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
@@ -77,6 +96,7 @@ class AppSettingsDataStore(private val context: Context) {
         val GUEST_MODE = booleanPreferencesKey("guest_mode")
         val ACTIVE_PROVIDER_ID = stringPreferencesKey("active_provider_id")
         val ACTIVE_MODEL_ID = stringPreferencesKey("active_model_id")
+        val STREAMING_ENABLED = booleanPreferencesKey("streaming_enabled")
         val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
         val VOICE_LANG = stringPreferencesKey("voice_lang")
         val VOICE_RATE = floatPreferencesKey("voice_rate")
@@ -91,6 +111,8 @@ class AppSettingsDataStore(private val context: Context) {
             accentPreset = enumSafe(prefs[Keys.ACCENT_PRESET], AccentPreset.SMP_NEON),
             animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
             animationIntensity = enumSafe(prefs[Keys.ANIMATION_INTENSITY], AnimationIntensity.MEDIUM),
+            backgroundEffectsEnabled = prefs[Keys.BACKGROUND_EFFECTS] ?: true,
+            particleEffectsEnabled = prefs[Keys.PARTICLE_EFFECTS] ?: true,
             reduceMotion = prefs[Keys.REDUCE_MOTION] ?: false,
             neonIntensity = (prefs[Keys.NEON_INTENSITY] ?: 1.0f).coerceIn(0.3f, 1.5f),
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
@@ -103,6 +125,7 @@ class AppSettingsDataStore(private val context: Context) {
             guestModeEnabled = prefs[Keys.GUEST_MODE] ?: false,
             activeProviderId = prefs[Keys.ACTIVE_PROVIDER_ID] ?: "firebase_gemini",
             activeModelId = prefs[Keys.ACTIVE_MODEL_ID] ?: "gemini-4-hydrogen",
+            streamingEnabled = prefs[Keys.STREAMING_ENABLED] ?: true,
             systemPrompt = prefs[Keys.SYSTEM_PROMPT]
                 ?: "You are SMP AI Studio, a brilliant, concise, and helpful AI assistant built by Sanjoy Tech.",
             voiceLanguageTag = prefs[Keys.VOICE_LANG] ?: "en-US",
@@ -125,6 +148,14 @@ class AppSettingsDataStore(private val context: Context) {
 
     suspend fun updateAnimationIntensity(intensity: AnimationIntensity) {
         context.studioDataStore.edit { it[Keys.ANIMATION_INTENSITY] = intensity.name }
+    }
+
+    suspend fun updateBackgroundEffectsEnabled(enabled: Boolean) {
+        context.studioDataStore.edit { it[Keys.BACKGROUND_EFFECTS] = enabled }
+    }
+
+    suspend fun updateParticleEffectsEnabled(enabled: Boolean) {
+        context.studioDataStore.edit { it[Keys.PARTICLE_EFFECTS] = enabled }
     }
 
     suspend fun updateReduceMotion(reduce: Boolean) {
@@ -173,6 +204,10 @@ class AppSettingsDataStore(private val context: Context) {
             it[Keys.ACTIVE_PROVIDER_ID] = providerId
             it[Keys.ACTIVE_MODEL_ID] = modelId
         }
+    }
+
+    suspend fun updateStreamingEnabled(enabled: Boolean) {
+        context.studioDataStore.edit { it[Keys.STREAMING_ENABLED] = enabled }
     }
 
     suspend fun updateSystemPrompt(prompt: String) {

@@ -11,13 +11,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -68,9 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +86,7 @@ import com.example.ui.components.GradientNeonButton
 import com.example.ui.components.ThinkingIndicator
 import com.example.ui.components.VoiceWaveformCanvas
 import com.example.ui.components.performStudioHaptic
+import com.example.ui.components.rememberConditionalInfinitePhase
 import com.example.ui.components.shouldAnimate
 import com.example.ui.theme.LocalStudioAccent
 import com.example.ui.theme.LocalStudioSettings
@@ -95,6 +94,7 @@ import com.example.ui.theme.SmpElectricBlue
 import com.example.ui.theme.SmpGlowCyan
 import com.example.ui.theme.SmpNeonPink
 import com.example.ui.theme.SmpNeonPurple
+import com.example.ui.theme.TileGreenStart
 import com.example.viewmodel.StudiosViewModel
 import com.example.viewmodel.ToolRunState
 import java.io.File
@@ -289,16 +289,30 @@ fun VoiceStudioScreen(
         else statusError = "Microphone permission is required for voice input."
     }
 
-    val orbScale = if (animate) {
-        val inf = rememberInfiniteTransition(label = "voice_orb")
-        val v by inf.animateFloat(
-            initialValue = 0.94f,
-            targetValue = if (isListening || isSpeaking) 1.12f else 1.03f,
-            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "orb_pulse"
-        )
-        v
-    } else 1f
+    val activeVoicePhase = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = if (isListening || isSpeaking) 1300 else 2800,
+        targetValue = 1f,
+        label = "voice_orb_wave"
+    )
+    val orbStartColor by animateColorAsState(
+        targetValue = when {
+            isListening -> SmpGlowCyan
+            isSpeaking -> TileGreenStart
+            else -> SmpElectricBlue
+        },
+        animationSpec = tween(280),
+        label = "voice_orb_start"
+    )
+    val orbEndColor by animateColorAsState(
+        targetValue = when {
+            isListening -> SmpElectricBlue
+            isSpeaking -> SmpNeonPurple
+            else -> SmpNeonPink
+        },
+        animationSpec = tween(280),
+        label = "voice_orb_end"
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -332,7 +346,7 @@ fun VoiceStudioScreen(
             }
         }
 
-        // Centered Animated Voice Orb & Neon Rings (Screen 6 centerpiece)
+        // Centered Animated Voice Orb & Expanding Concentric Sound Waves (Screen 6 centerpiece)
         item {
             GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -340,21 +354,23 @@ fun VoiceStudioScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(176.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(164.dp)
-                                .scale(orbScale)
-                                .clip(CircleShape)
-                                .border(2.dp, SmpNeonPurple.copy(alpha = 0.45f), CircleShape)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(132.dp)
-                                .scale(orbScale)
-                                .clip(CircleShape)
-                                .border(2.5.dp, SmpGlowCyan.copy(alpha = 0.65f), CircleShape)
-                        )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(188.dp)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val maxRadius = size.minDimension / 2f
+                            val wavePhase = activeVoicePhase.value
+                            val ringCount = if (isListening || isSpeaking) 3 else 2
+                            for (i in 0 until ringCount) {
+                                val progress = (wavePhase + i.toFloat() / ringCount) % 1f
+                                val radius = maxRadius * (0.48f + 0.50f * progress)
+                                val alpha = (1f - progress) * (if (isListening || isSpeaking) 0.65f else 0.30f) * accent.neonIntensity
+                                drawCircle(
+                                    color = (if (i % 2 == 0) orbStartColor else orbEndColor).copy(alpha = alpha.coerceIn(0.05f, 0.85f)),
+                                    radius = radius,
+                                    style = Stroke(width = if (isListening || isSpeaking) 4.5f else 2.5f)
+                                )
+                            }
+                        }
+
                         Surface(
                             onClick = {
                                 view.performStudioHaptic(settings, strong = true)
@@ -369,13 +385,21 @@ fun VoiceStudioScreen(
                             },
                             shape = CircleShape,
                             color = Color.Transparent,
+                            contentColor = Color.White,
                             modifier = Modifier
-                                .size(94.dp)
+                                .size(96.dp)
+                                .graphicsLayer {
+                                    if (animate && (isListening || isSpeaking)) {
+                                        val s = 1f + 0.08f * kotlin.math.sin(activeVoicePhase.value * 2f * kotlin.math.PI.toFloat())
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                }
                                 .clip(CircleShape)
                                 .background(
-                                    if (isListening) Brush.linearGradient(listOf(MaterialTheme.colorScheme.error, SmpNeonPink))
-                                    else Brush.linearGradient(listOf(SmpElectricBlue, SmpNeonPurple, SmpNeonPink))
+                                    Brush.linearGradient(listOf(orbStartColor, SmpNeonPurple, orbEndColor))
                                 )
+                                .border(2.dp, Color.White.copy(alpha = 0.65f), CircleShape)
                                 .testTag("voice_mic_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -442,14 +466,16 @@ fun VoiceStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val iconTint = if (accent.isDark) Color.White else if (selected) SmpNeonPurple else SmpElectricBlue
                                     Surface(
                                         shape = CircleShape,
                                         color = (if (selected) SmpNeonPurple else SmpElectricBlue).copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, if (selected) SmpGlowCyan else Color.Transparent),
+                                        contentColor = iconTint,
+                                        border = BorderStroke(1.dp, if (selected) accent.gradientStart else Color.Transparent),
                                         modifier = Modifier.size(36.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(mode.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Icon(mode.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     Text(

@@ -172,7 +172,7 @@ fun MemoryScreen(
                     Text(
                         text = "Smart. Personal. Useful",
                         style = MaterialTheme.typography.titleSmall,
-                        color = SmpGlowCyan,
+                        color = accent.gradientStart,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
@@ -328,7 +328,11 @@ fun MemoryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(mem.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Surface(shape = RoundedCornerShape(50), color = accent.gradientStart.copy(alpha = 0.14f)) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = accent.gradientStart.copy(alpha = 0.14f),
+                                    contentColor = accent.gradientStart
+                                ) {
                                     Text(
                                         mem.category,
                                         style = MaterialTheme.typography.labelSmall,

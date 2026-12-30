@@ -47,20 +47,53 @@ data class MessageEntity(
 data class ProviderConfigEntity(
     @PrimaryKey val id: String,
     val accountId: String,
-    val providerType: String, // FIREBASE_GEMINI, GEMINI_API_KEY, OPENAI, GROQ, OPENROUTER, CUSTOM_OPENAI
+    val providerType: String, // FIREBASE_GEMINI, GEMINI_API_KEY, OPENAI, GROQ, XKIRO, OPENROUTER, TOGETHER, FIREWORKS, CUSTOM_OPENAI, CUSTOM_ANTHROPIC, CUSTOM_GATEWAY
+    val apiFormat: String = "OPENAI", // OPENAI, ANTHROPIC, GEMINI_REST, GEMINI_FIREBASE
+    val isGateway: Boolean = false,
     val displayName: String,
     val baseUrl: String,
+    val modelCatalogUrl: String = "",
     val encryptedApiKey: String,
+    val encryptedCustomHeadersJson: String = "",
     val defaultModelId: String,
     val customModelsCsv: String = "",
     val supportsImageGen: Boolean = false,
     val supportsVideoGen: Boolean = false,
     val supportsImageToVideo: Boolean = false,
     val maxVideoDurationSec: Int = 5,
-    val status: String = "UNCONFIGURED", // READY, CONNECTED, ERROR, UNCONFIGURED
+    val fallbackProviderId: String? = null,
+    val fallbackModelId: String? = null,
+    val status: String = "UNCONFIGURED", // READY, CONNECTED, ERROR, RATE_LIMITED, UNCONFIGURED
     val lastStatusMessage: String = "",
+    val lastConnectedAt: Long = 0L,
+    val totalPromptTokens: Long = 0L,
+    val totalCompletionTokens: Long = 0L,
+    val totalRequests: Int = 0,
     val enabled: Boolean = true,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "gateway_models",
+    primaryKeys = ["providerId", "modelId"],
+    indices = [Index(value = ["accountId", "providerId"])]
+)
+data class CachedGatewayModelEntity(
+    val providerId: String,
+    val modelId: String,
+    val accountId: String,
+    val displayName: String,
+    val supportsChat: Boolean = true,
+    val supportsVision: Boolean = false,
+    val supportsTools: Boolean = false,
+    val supportsImageGen: Boolean = false,
+    val supportsVideoGen: Boolean = false,
+    val contextLength: Int? = null,
+    val inputPricePerMillion: Double? = null,
+    val outputPricePerMillion: Double? = null,
+    val pricingTier: String = "UNKNOWN", // UNKNOWN, VERIFIED_FREE, PAID
+    val category: String = "Chat",
+    val fetchedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(

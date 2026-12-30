@@ -121,12 +121,13 @@ fun ProfileScreen(
                         )
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = SmpNeonPurple.copy(alpha = 0.22f)
+                            color = SmpNeonPurple.copy(alpha = 0.22f),
+                            contentColor = accent.gradientStart
                         ) {
                             Text(
                                 text = "Free User • All AI Unlocked",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SmpGlowCyan,
+                                color = accent.gradientStart,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -137,14 +138,15 @@ fun ProfileScreen(
 
         // Screen 12 Navigation List
         item {
+            val primaryAccent = accent.gradientStart
             val menuRows = listOf(
-                Triple("Home", "Dashboard & quick AI studios", "home") to (Icons.Rounded.Home to SmpGlowCyan),
+                Triple("Home", "Dashboard & quick AI studios", "home") to (Icons.Rounded.Home to primaryAccent),
                 Triple("AI Tools", "10 productivity, creative & utility tools", "ai_tools") to (Icons.Rounded.Build to SmpNeonPink),
                 Triple("Chat History", "Chats, images & generated videos", "history") to (Icons.Rounded.History to Color(0xFF3B82F6)),
                 Triple("Favorites", "Starred conversations & artworks", "favorites") to (Icons.Rounded.Favorite to SmpNeonPink),
                 Triple("AI Memory", "Manage your persistent AI context", "memory") to (Icons.Rounded.Psychology to SmpNeonPurple),
                 Triple("AI Providers", "Manage Gemini, OpenAI, Groq & custom keys", "providers") to (Icons.Rounded.Key to Color(0xFF10B981)),
-                Triple("Settings", "Appearance, animations, App Lock & security", "settings") to (Icons.Rounded.Settings to accent.gradientStart),
+                Triple("Settings", "Appearance, animations, App Lock & security", "settings") to (Icons.Rounded.Settings to primaryAccent),
                 Triple("Help & Support", "Quick guide & troubleshooting", "help") to (Icons.AutoMirrored.Rounded.HelpOutline to Color(0xFF06B6D4)),
                 Triple("About App", "Version 1.0.0 • 𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵 ⚡", "about") to (Icons.Rounded.Info to SmpNeonPurple)
             )
@@ -239,6 +241,7 @@ private fun ProfileMenuRow(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = tint.copy(alpha = 0.18f),
+                contentColor = tint,
                 modifier = Modifier.size(38.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {

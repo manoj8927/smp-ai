@@ -1,10 +1,15 @@
 package com.example
 
+import com.example.ai.AiModelInfo
+import com.example.ai.ApiFormat
 import com.example.ai.DefaultModelCatalog
+import com.example.ai.GatewayUrlResolver
+import com.example.ai.PricingTier
 import com.example.ai.ProviderType
 import com.example.security.KeystoreCryptoManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -56,12 +61,62 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `groq and openrouter do not expose fake video or image capabilities`() {
+    fun `third party gateways return empty catalog until dynamically fetched or customized`() {
         val groq = DefaultModelCatalog.builtInModelsFor("groq", ProviderType.GROQ)
         assertTrue(groq.all { it.supportsChat && !it.supportsVideoGen && !it.supportsImageGen })
 
-        val or = DefaultModelCatalog.builtInModelsFor("or", ProviderType.OPENROUTER)
-        assertTrue(or.all { it.supportsChat && !it.supportsVideoGen })
+        listOf(
+            ProviderType.XKIRO,
+            ProviderType.OPENROUTER,
+            ProviderType.TOGETHER,
+            ProviderType.FIREWORKS,
+            ProviderType.CUSTOM_OPENAI,
+            ProviderType.CUSTOM_ANTHROPIC,
+            ProviderType.CUSTOM_GATEWAY
+        ).forEach { gatewayType ->
+            val unconfigured = DefaultModelCatalog.builtInModelsFor("gw_${gatewayType.name}", gatewayType)
+            assertTrue("Expected empty static catalog for $gatewayType", unconfigured.isEmpty())
+        }
+    }
+
+    @Test
+    fun `dynamic models preserve verified pricing and do not invent free status`() {
+        val freeModel = AiModelInfo(
+            id = "google/gemini-2.0-flash-exp:free",
+            displayName = "Gemini Flash Free",
+            providerId = "or",
+            contextLength = 1_000_000,
+            inputPricePerMillion = 0.0,
+            outputPricePerMillion = 0.0,
+            pricingTier = PricingTier.VERIFIED_FREE
+        )
+        val unverifiedModel = AiModelInfo(
+            id = "xkiro/custom-model",
+            displayName = "xKiro Custom",
+            providerId = "xk",
+            pricingTier = PricingTier.UNKNOWN
+        )
+        assertEquals("1M ctx", freeModel.formatContextWindow())
+        assertEquals("$0.00 / $0.00 per 1M tokens", freeModel.formatPricingSummary())
+        assertNull(unverifiedModel.formatContextWindow())
+        assertNull(unverifiedModel.formatPricingSummary())
+    }
+
+    @Test
+    fun `gateway url resolver enforces https and computes provider endpoints`() {
+        assertEquals("https://api.xkiro.com/v1", GatewayUrlResolver.validateHttpsBaseUrl("https://api.xkiro.com/v1/"))
+        assertEquals("https://api.xkiro.com/v1/chat/completions", GatewayUrlResolver.resolveOpenAiChatUrl("https://api.xkiro.com/v1"))
+        assertEquals("https://api.anthropic.com/v1/messages", GatewayUrlResolver.resolveAnthropicMessagesUrl("https://api.anthropic.com/v1/"))
+
+        var failedHttp = false
+        try {
+            GatewayUrlResolver.validateHttpsBaseUrl("http://insecure.example.com/v1")
+        } catch (_: IllegalArgumentException) {
+            failedHttp = true
+        }
+        assertTrue(failedHttp)
+        assertEquals(ApiFormat.ANTHROPIC, ProviderType.CUSTOM_ANTHROPIC.defaultApiFormat)
+        assertEquals(ApiFormat.OPENAI, ProviderType.XKIRO.defaultApiFormat)
     }
 
     @Test
@@ -69,5 +124,19 @@ class ExampleUnitTest {
         assertEquals("Not set", KeystoreCryptoManager.maskKey(""))
         assertEquals("••••", KeystoreCryptoManager.maskKey("short"))
         assertEquals("sk-p••••abcd", KeystoreCryptoManager.maskKey("sk-proj-12345678abcd"))
+    }
+
+    @Test
+    fun `neon glow levels and route moods map cleanly`() {
+        assertEquals(com.example.data.prefs.NeonGlowLevel.LOW, com.example.data.prefs.NeonGlowLevel.fromIntensity(0.55f))
+        assertEquals(com.example.data.prefs.NeonGlowLevel.MEDIUM, com.example.data.prefs.NeonGlowLevel.fromIntensity(1.0f))
+        assertEquals(com.example.data.prefs.NeonGlowLevel.HIGH, com.example.data.prefs.NeonGlowLevel.fromIntensity(1.4f))
+
+        assertEquals(com.example.ui.components.BackgroundMood.COSMIC_HOME, com.example.ui.components.backgroundMoodForRoute("home"))
+        assertEquals(com.example.ui.components.BackgroundMood.CYBER_CHAT, com.example.ui.components.backgroundMoodForRoute("chat"))
+        assertEquals(com.example.ui.components.BackgroundMood.AURORA_IMAGE, com.example.ui.components.backgroundMoodForRoute("image_studio"))
+        assertEquals(com.example.ui.components.BackgroundMood.CINEMA_VIDEO, com.example.ui.components.backgroundMoodForRoute("video_studio"))
+        assertEquals(com.example.ui.components.BackgroundMood.SONIC_VOICE, com.example.ui.components.backgroundMoodForRoute("voice_studio"))
+        assertEquals(com.example.ui.components.BackgroundMood.GATEWAY_MATRIX, com.example.ui.components.backgroundMoodForRoute("providers"))
     }
 }

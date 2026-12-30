@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatEngine
 import com.example.ai.AiModelInfo
 import com.example.ai.AiProvider
+import com.example.ai.ApiFormat
 import com.example.ai.ConnectionTestResult
+import com.example.ai.CustomHeaderEntry
 import com.example.ai.ProviderType
 import com.example.data.prefs.AccentPreset
 import com.example.data.prefs.AnimationIntensity
@@ -38,6 +40,9 @@ class MainViewModel(
     private val _testingProviderId = MutableStateFlow<String?>(null)
     val testingProviderId: StateFlow<String?> = _testingProviderId.asStateFlow()
 
+    private val _isRefreshingCatalogs = MutableStateFlow(false)
+    val isRefreshingCatalogs: StateFlow<Boolean> = _isRefreshingCatalogs.asStateFlow()
+
     private val _testResultMessage = MutableStateFlow<String?>(null)
     val testResultMessage: StateFlow<String?> = _testResultMessage.asStateFlow()
 
@@ -57,6 +62,7 @@ class MainViewModel(
                 it.id.endsWith(currentSettings.activeProviderId)
         } ?: providerList.first()
         val model = provider.models.firstOrNull { it.id == currentSettings.activeModelId }
+            ?: provider.models.firstOrNull { it.id == provider.defaultModelId }
             ?: provider.models.firstOrNull { it.supportsChat }
             ?: provider.models.firstOrNull()
         return provider to model
@@ -69,34 +75,64 @@ class MainViewModel(
         }
     }
 
+    suspend fun loadDecryptedCustomHeaders(providerId: String): List<CustomHeaderEntry> {
+        return repository.getDecryptedCustomHeaders(providerId)
+    }
+
     fun saveProvider(
         existingId: String?,
         type: ProviderType,
+        apiFormat: ApiFormat = type.defaultApiFormat,
         displayName: String,
         baseUrl: String,
+        modelCatalogUrl: String = "",
         plainApiKey: String?,
+        customHeaders: List<CustomHeaderEntry>? = null,
         defaultModelId: String,
         customModelsCsv: String,
         supportsImageGen: Boolean,
         supportsVideoGen: Boolean,
         supportsImageToVideo: Boolean,
-        maxVideoDurationSec: Int
+        maxVideoDurationSec: Int,
+        fallbackProviderId: String? = null,
+        fallbackModelId: String? = null,
+        testAfterSave: Boolean = false,
+        onCompleted: ((Result<String>) -> Unit)? = null
     ) {
         viewModelScope.launch {
-            repository.saveProviderConfig(
-                accountId = accountId,
-                existingId = existingId,
-                type = type,
-                displayName = displayName,
-                baseUrl = baseUrl,
-                plainApiKey = plainApiKey,
-                defaultModelId = defaultModelId,
-                customModelsCsv = customModelsCsv,
-                supportsImageGen = supportsImageGen,
-                supportsVideoGen = supportsVideoGen,
-                supportsImageToVideo = supportsImageToVideo,
-                maxVideoDurationSec = maxVideoDurationSec
-            )
+            try {
+                val savedId = repository.saveProviderConfig(
+                    accountId = accountId,
+                    existingId = existingId,
+                    type = type,
+                    apiFormat = apiFormat,
+                    displayName = displayName,
+                    baseUrl = baseUrl,
+                    modelCatalogUrl = modelCatalogUrl,
+                    plainApiKey = plainApiKey,
+                    customHeaders = customHeaders,
+                    defaultModelId = defaultModelId,
+                    customModelsCsv = customModelsCsv,
+                    supportsImageGen = supportsImageGen,
+                    supportsVideoGen = supportsVideoGen,
+                    supportsImageToVideo = supportsImageToVideo,
+                    maxVideoDurationSec = maxVideoDurationSec,
+                    fallbackProviderId = fallbackProviderId,
+                    fallbackModelId = fallbackModelId
+                )
+                if (testAfterSave) {
+                    val savedProvider = repository.getProviderById(savedId)
+                    if (savedProvider != null) {
+                        testProviderConnectionSync(savedProvider)
+                    }
+                }
+                onCompleted?.invoke(Result.success(savedId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _testResultMessage.value = e.localizedMessage ?: "Failed to save provider configuration."
+                onCompleted?.invoke(Result.failure(e))
+            }
         }
     }
 
@@ -114,24 +150,66 @@ class MainViewModel(
 
     fun testProviderConnection(provider: AiProvider) {
         viewModelScope.launch {
-            _testingProviderId.value = provider.id
-            _testResultMessage.value = null
+            testProviderConnectionSync(provider)
+        }
+    }
+
+    private suspend fun testProviderConnectionSync(provider: AiProvider) {
+        _testingProviderId.value = provider.id
+        _testResultMessage.value = null
+        try {
+            val key = repository.getDecryptedApiKey(provider.id)
+            val headers = repository.getDecryptedCustomHeaders(provider.id)
+            val result: ConnectionTestResult = aiChatEngine.testConnectionAndFetchModels(provider, key, headers)
+            repository.updateProviderTestResult(
+                providerId = provider.id,
+                status = result.status,
+                message = result.message,
+                discoveredModels = result.discoveredModels,
+                discoveredModelIds = result.discoveredModelIds
+            )
+            _testResultMessage.value = "${provider.displayName}: ${result.message}"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _testResultMessage.value = "${provider.displayName}: ${e.localizedMessage ?: "Test failed"}"
+        } finally {
+            _testingProviderId.value = null
+        }
+    }
+
+    fun refreshAllGatewayCatalogs() {
+        viewModelScope.launch {
+            _isRefreshingCatalogs.value = true
             try {
-                val key = repository.getDecryptedApiKey(provider.id)
-                val result: ConnectionTestResult = aiChatEngine.testConnectionAndFetchModels(provider, key)
-                repository.updateProviderTestResult(
-                    providerId = provider.id,
-                    status = result.status,
-                    message = result.message,
-                    discoveredModelIds = result.discoveredModelIds
-                )
-                _testResultMessage.value = "${provider.displayName}: ${result.message}"
+                val eligible = providers.value.filter {
+                    it.type.supportsDynamicCatalog && (it.hasApiKey || !it.type.requiresApiKey)
+                }
+                if (eligible.isEmpty()) {
+                    _testResultMessage.value = "Configure an API key on a provider or gateway first to fetch its live model catalog."
+                    return@launch
+                }
+                var updatedCount = 0
+                eligible.forEach { p ->
+                    val key = repository.getDecryptedApiKey(p.id)
+                    val headers = repository.getDecryptedCustomHeaders(p.id)
+                    val result = aiChatEngine.testConnectionAndFetchModels(p, key, headers)
+                    repository.updateProviderTestResult(
+                        providerId = p.id,
+                        status = result.status,
+                        message = result.message,
+                        discoveredModels = result.discoveredModels,
+                        discoveredModelIds = result.discoveredModelIds
+                    )
+                    if (result.ok) updatedCount++
+                }
+                _testResultMessage.value = "Refreshed $updatedCount of ${eligible.size} dynamic catalogs."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _testResultMessage.value = "${provider.displayName}: ${e.localizedMessage ?: "Test failed"}"
+                _testResultMessage.value = e.localizedMessage ?: "Catalog refresh failed."
             } finally {
-                _testingProviderId.value = null
+                _isRefreshingCatalogs.value = false
             }
         }
     }
@@ -144,11 +222,14 @@ class MainViewModel(
     fun updateAccentPreset(preset: AccentPreset) = viewModelScope.launch { settingsStore.updateAccentPreset(preset) }
     fun updateAnimationsEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateAnimationsEnabled(enabled) }
     fun updateAnimationIntensity(intensity: AnimationIntensity) = viewModelScope.launch { settingsStore.updateAnimationIntensity(intensity) }
+    fun updateBackgroundEffectsEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateBackgroundEffectsEnabled(enabled) }
+    fun updateParticleEffectsEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateParticleEffectsEnabled(enabled) }
     fun updateReduceMotion(reduce: Boolean) = viewModelScope.launch { settingsStore.updateReduceMotion(reduce) }
     fun updateNeonIntensity(intensity: Float) = viewModelScope.launch { settingsStore.updateNeonIntensity(intensity) }
     fun updateHapticsEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateHapticsEnabled(enabled) }
     fun updateFontSizePreset(preset: FontSizePreset) = viewModelScope.launch { settingsStore.updateFontSizePreset(preset) }
     fun updateAutoScroll(enabled: Boolean) = viewModelScope.launch { settingsStore.updateAutoScroll(enabled) }
+    fun updateStreamingEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateStreamingEnabled(enabled) }
     fun updateNotificationsEnabled(enabled: Boolean) = viewModelScope.launch { settingsStore.updateNotificationsEnabled(enabled) }
     fun updateAppLock(enabled: Boolean, pin: String? = null) = viewModelScope.launch { settingsStore.updateAppLock(enabled, pin) }
     fun updateAppLanguage(langTag: String) = viewModelScope.launch { settingsStore.updateAppLanguage(langTag) }

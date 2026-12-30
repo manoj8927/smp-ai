@@ -5,9 +5,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,10 +95,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.material.icons.rounded.Explore
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.ai.AiChatEngine
 import com.example.ai.AiMediaEngine
 import com.example.auth.attemptAutoSignIn
@@ -107,20 +115,24 @@ import com.example.data.repository.StudioRepository
 import com.example.security.configureAppCheck
 import com.example.ui.components.AnimatedSplashOverlay
 import com.example.ui.components.AnimatedStudioBackground
+import com.example.ui.components.BackgroundMood
 import com.example.ui.components.GlassStudioCard
 import com.example.ui.components.GradientNeonButton
 import com.example.ui.components.ModelSelectorBottomSheet
 import com.example.ui.components.SmpCrownLogo
 import com.example.ui.components.SmpStudioBottomBar
+import com.example.ui.components.backgroundMoodForRoute
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AiToolsScreen
 import com.example.ui.screens.AuthGateScreen
 import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.GatewayConfigScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HistoryTab
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.ImageStudioScreen
 import com.example.ui.screens.MemoryScreen
+import com.example.ui.screens.ModelExplorerScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ProvidersScreen
 import com.example.ui.screens.SettingsScreen
@@ -170,7 +182,8 @@ private val DRAWER_ITEMS = listOf(
     DrawerNavItem("history", "Chat History", Icons.Rounded.History),
     DrawerNavItem("favorites", "Favorites", Icons.Rounded.Favorite),
     DrawerNavItem("memory", "AI Memory", Icons.Rounded.Psychology),
-    DrawerNavItem("providers", "AI Providers", Icons.Rounded.Key),
+    DrawerNavItem("providers", "Providers & Gateways", Icons.Rounded.Key),
+    DrawerNavItem("model_explorer", "Model Explorer", Icons.Rounded.Explore),
     DrawerNavItem("profile", "Profile", Icons.Rounded.Person),
     DrawerNavItem("settings", "Settings", Icons.Rounded.Settings),
     DrawerNavItem("help", "Help & Support", Icons.AutoMirrored.Rounded.HelpOutline),
@@ -189,6 +202,7 @@ fun SmpAiStudioRoot() {
     var showSplash by remember { mutableStateOf(true) }
     var checkedStartupLock by remember { mutableStateOf(false) }
     var isAppLocked by remember { mutableStateOf(false) }
+    var currentMood by remember { mutableStateOf(BackgroundMood.COSMIC_HOME) }
 
     LaunchedEffect(Unit) {
         val cm = CredentialManager.create(context)
@@ -209,6 +223,7 @@ fun SmpAiStudioRoot() {
 
     SmpAiStudioTheme(settings = settings) {
         AnimatedStudioBackground(
+            mood = currentMood,
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -234,7 +249,8 @@ fun SmpAiStudioRoot() {
                         accountId = accountId,
                         currentUser = currentUser,
                         isGuest = isGuest,
-                        settingsStore = settingsStore
+                        settingsStore = settingsStore,
+                        onRouteChanged = { route -> currentMood = backgroundMoodForRoute(route) }
                     )
                 }
             }
@@ -345,7 +361,8 @@ private fun StudioWorkspaceHost(
     accountId: String,
     currentUser: FirebaseUser?,
     isGuest: Boolean,
-    settingsStore: AppSettingsDataStore
+    settingsStore: AppSettingsDataStore,
+    onRouteChanged: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -413,6 +430,10 @@ private fun StudioWorkspaceHost(
     val currentRoute = navBackStackEntry?.destination?.route ?: "home"
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
+    LaunchedEffect(currentRoute) {
+        onRouteChanged(currentRoute)
+    }
+
     val navigateTo: (String) -> Unit = { route ->
         scope.launch { drawerState.close() }
         if (route == "help") {
@@ -450,12 +471,37 @@ private fun StudioWorkspaceHost(
         }
 
         val workspaceBody: @Composable (Modifier) -> Unit = { contentModifier ->
-            val animMillis = if (settings.animationsEnabled && !settings.reduceMotion) 220 else 0
+            val doAnim = settings.animationsEnabled && !settings.reduceMotion
+            val animMillis = if (doAnim) (260 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(140, 420) else 0
             NavHost(
                 navController = navController,
                 startDestination = "home",
-                enterTransition = { fadeIn(tween(animMillis)) },
-                exitTransition = { fadeOut(tween(animMillis)) },
+                enterTransition = {
+                    if (doAnim) {
+                        fadeIn(tween(animMillis, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(animMillis, easing = FastOutSlowInEasing)) { it / 10 } +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(animMillis))
+                    } else fadeIn(tween(0))
+                },
+                exitTransition = {
+                    if (doAnim) {
+                        fadeOut(tween(animMillis / 2)) +
+                            slideOutHorizontally(tween(animMillis)) { -it / 14 }
+                    } else fadeOut(tween(0))
+                },
+                popEnterTransition = {
+                    if (doAnim) {
+                        fadeIn(tween(animMillis, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(animMillis, easing = FastOutSlowInEasing)) { -it / 10 }
+                    } else fadeIn(tween(0))
+                },
+                popExitTransition = {
+                    if (doAnim) {
+                        fadeOut(tween(animMillis / 2)) +
+                            slideOutHorizontally(tween(animMillis)) { it / 10 } +
+                            scaleOut(targetScale = 0.97f, animationSpec = tween(animMillis))
+                    } else fadeOut(tween(0))
+                },
                 modifier = contentModifier
             ) {
                 composable("home") {
@@ -489,6 +535,7 @@ private fun StudioWorkspaceHost(
                         userPhotoUrl = userPhotoUrl,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenModelSelector = { showModelSelector = true },
+                        onToggleStreaming = { mainViewModel.updateStreamingEnabled(it) },
                         onNavigateRoute = navigateTo
                     )
                 }
@@ -556,7 +603,60 @@ private fun StudioWorkspaceHost(
                         mainViewModel = mainViewModel,
                         activeProviderId = activeProvider?.id.orEmpty(),
                         activeModelId = activeModel?.id.orEmpty(),
-                        onOpenDrawer = { scope.launch { drawerState.open() } }
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onAddGateway = { navController.navigate("add_gateway") },
+                        onConfigureProvider = { pid -> navController.navigate("edit_gateway/$pid") },
+                        onOpenModelExplorer = { pid ->
+                            if (pid.isNullOrBlank()) navController.navigate("model_explorer")
+                            else navController.navigate("model_explorer?providerId=$pid")
+                        }
+                    )
+                }
+                composable("add_gateway") {
+                    GatewayConfigScreen(
+                        mainViewModel = mainViewModel,
+                        existingProviderId = null,
+                        onBack = { if (!navController.popBackStack()) navigateTo("providers") },
+                        onOpenModelExplorer = { pid ->
+                            navController.navigate("model_explorer?providerId=$pid")
+                        }
+                    )
+                }
+                composable(
+                    route = "edit_gateway/{providerId}",
+                    arguments = listOf(navArgument("providerId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val pid = backStackEntry.arguments?.getString("providerId")
+                    GatewayConfigScreen(
+                        mainViewModel = mainViewModel,
+                        existingProviderId = pid,
+                        onBack = { if (!navController.popBackStack()) navigateTo("providers") },
+                        onOpenModelExplorer = { targetId ->
+                            navController.navigate("model_explorer?providerId=$targetId")
+                        }
+                    )
+                }
+                composable(
+                    route = "model_explorer?providerId={providerId}",
+                    arguments = listOf(
+                        navArgument("providerId") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        }
+                    )
+                ) { backStackEntry ->
+                    val initialPid = backStackEntry.arguments?.getString("providerId")
+                    ModelExplorerScreen(
+                        mainViewModel = mainViewModel,
+                        activeProviderId = activeProvider?.id.orEmpty(),
+                        activeModelId = activeModel?.id.orEmpty(),
+                        initialProviderId = initialPid,
+                        onBack = { if (!navController.popBackStack()) navigateTo("providers") },
+                        onAddGateway = { navController.navigate("add_gateway") },
+                        onModelSelected = {
+                            if (!navController.popBackStack()) navigateTo("chat")
+                        }
                     )
                 }
                 composable("memory") {
@@ -599,7 +699,11 @@ private fun StudioWorkspaceHost(
         if (isExpanded) {
             PermanentNavigationDrawer(
                 drawerContent = {
-                    PermanentDrawerSheet(modifier = Modifier.width(276.dp)) {
+                    PermanentDrawerSheet(
+                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.width(276.dp)
+                    ) {
                         drawerContent()
                     }
                 }
@@ -610,13 +714,18 @@ private fun StudioWorkspaceHost(
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
-                    ModalDrawerSheet(modifier = Modifier.width(292.dp)) {
+                    ModalDrawerSheet(
+                        drawerContainerColor = MaterialTheme.colorScheme.surface,
+                        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.width(292.dp)
+                    ) {
                         drawerContent()
                     }
                 }
             ) {
                 Scaffold(
                     containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
                         SmpStudioBottomBar(
@@ -647,11 +756,15 @@ private fun StudioWorkspaceHost(
             providers = providers,
             activeProviderId = activeProvider?.id.orEmpty(),
             activeModelId = activeModel?.id.orEmpty(),
+            streamingEnabled = settings.streamingEnabled,
+            onToggleStreaming = { mainViewModel.updateStreamingEnabled(it) },
             filterChatOnly = true,
             onSelect = { provider, model ->
                 mainViewModel.selectProviderAndModel(provider.id, model.id)
             },
             onManageProviders = { navigateTo("providers") },
+            onOpenModelExplorer = { navigateTo("model_explorer") },
+            onAddGateway = { navController.navigate("add_gateway") },
             onDismiss = { showModelSelector = false }
         )
     }
@@ -728,7 +841,9 @@ private fun StudioDrawerContent(
                 colors = NavigationDrawerItemDefaults.colors(
                     selectedContainerColor = accent.gradientStart.copy(alpha = 0.16f),
                     selectedIconColor = accent.gradientStart,
-                    selectedTextColor = accent.gradientStart
+                    selectedTextColor = accent.gradientStart,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurface
                 ),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp)
             )

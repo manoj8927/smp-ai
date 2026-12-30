@@ -10,10 +10,16 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.ai.AiModelInfo
 import com.example.ai.AiProvider
+import com.example.ai.ApiFormat
+import com.example.ai.CustomHeaderEntry
 import com.example.ai.DefaultModelCatalog
+import com.example.ai.GatewayHeaderCodec
+import com.example.ai.GatewayUrlResolver
+import com.example.ai.PricingTier
 import com.example.ai.ProviderConnectionStatus
 import com.example.ai.ProviderType
 import com.example.data.firebase.FirestoreSyncRepository
+import com.example.data.local.CachedGatewayModelEntity
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MediaHistoryEntity
 import com.example.data.local.MemoryEntity
@@ -23,6 +29,7 @@ import com.example.data.local.StudioDatabase
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -61,20 +68,22 @@ class StudioRepository(
     private val convDao = db.conversationDao()
     private val msgDao = db.messageDao()
     private val providerDao = db.providerConfigDao()
+    private val gatewayModelDao = db.gatewayModelDao()
     private val memoryDao = db.memoryDao()
     private val mediaDao = db.mediaHistoryDao()
 
     private fun isCloudAccount(accountId: String): Boolean = accountId != GUEST_ACCOUNT_ID
 
     suspend fun ensureDefaultProviders(accountId: String) = withContext(Dispatchers.IO) {
-        val existing = providerDao.getProviders(accountId)
-        if (existing.isNotEmpty()) return@withContext
+        val existingById = providerDao.getProviders(accountId).associateBy { it.id }
 
         val defaults = listOf(
             ProviderConfigEntity(
                 id = "${accountId}_firebase_gemini",
                 accountId = accountId,
                 providerType = ProviderType.FIREBASE_GEMINI.name,
+                apiFormat = ApiFormat.GEMINI_FIREBASE.name,
+                isGateway = false,
                 displayName = ProviderType.FIREBASE_GEMINI.label,
                 baseUrl = ProviderType.FIREBASE_GEMINI.defaultBaseUrl,
                 encryptedApiKey = "",
@@ -89,6 +98,8 @@ class StudioRepository(
                 id = "${accountId}_gemini_key",
                 accountId = accountId,
                 providerType = ProviderType.GEMINI_API_KEY.name,
+                apiFormat = ApiFormat.GEMINI_REST.name,
+                isGateway = false,
                 displayName = ProviderType.GEMINI_API_KEY.label,
                 baseUrl = ProviderType.GEMINI_API_KEY.defaultBaseUrl,
                 encryptedApiKey = "",
@@ -101,6 +112,8 @@ class StudioRepository(
                 id = "${accountId}_openai",
                 accountId = accountId,
                 providerType = ProviderType.OPENAI.name,
+                apiFormat = ApiFormat.OPENAI.name,
+                isGateway = false,
                 displayName = ProviderType.OPENAI.label,
                 baseUrl = ProviderType.OPENAI.defaultBaseUrl,
                 encryptedApiKey = "",
@@ -116,6 +129,8 @@ class StudioRepository(
                 id = "${accountId}_groq",
                 accountId = accountId,
                 providerType = ProviderType.GROQ.name,
+                apiFormat = ApiFormat.OPENAI.name,
+                isGateway = false,
                 displayName = ProviderType.GROQ.label,
                 baseUrl = ProviderType.GROQ.defaultBaseUrl,
                 encryptedApiKey = "",
@@ -125,25 +140,58 @@ class StudioRepository(
                 lastStatusMessage = "Add Groq API key to connect"
             ),
             ProviderConfigEntity(
+                id = "${accountId}_xkiro",
+                accountId = accountId,
+                providerType = ProviderType.XKIRO.name,
+                apiFormat = ApiFormat.OPENAI.name,
+                isGateway = true,
+                displayName = ProviderType.XKIRO.label,
+                baseUrl = ProviderType.XKIRO.defaultBaseUrl,
+                encryptedApiKey = "",
+                defaultModelId = "",
+                supportsImageGen = false,
+                status = ProviderConnectionStatus.UNCONFIGURED.name,
+                lastStatusMessage = "Add xKiro API key to connect and load models"
+            ),
+            ProviderConfigEntity(
                 id = "${accountId}_openrouter",
                 accountId = accountId,
                 providerType = ProviderType.OPENROUTER.name,
+                apiFormat = ApiFormat.OPENAI.name,
+                isGateway = true,
                 displayName = ProviderType.OPENROUTER.label,
                 baseUrl = ProviderType.OPENROUTER.defaultBaseUrl,
                 encryptedApiKey = "",
-                defaultModelId = "anthropic/claude-3.7-sonnet",
+                defaultModelId = "",
                 supportsImageGen = false,
                 status = ProviderConnectionStatus.UNCONFIGURED.name,
-                lastStatusMessage = "Add OpenRouter API key to connect"
+                lastStatusMessage = "Add OpenRouter API key to connect and load models"
             )
         )
-        defaults.forEach { providerDao.upsert(it) }
+        defaults.forEach { defaultEntity ->
+            if (!existingById.containsKey(defaultEntity.id)) {
+                providerDao.upsert(defaultEntity)
+            }
+        }
     }
 
     fun observeProviders(accountId: String): Flow<List<AiProvider>> {
-        return providerDao.observeProviders(accountId).map { entities ->
-            entities.map { entity -> entity.toDomain() }
+        return combine(
+            providerDao.observeProviders(accountId),
+            gatewayModelDao.observeForAccount(accountId)
+        ) { entities, cachedModels ->
+            val modelsByProvider = cachedModels.groupBy { it.providerId }
+            entities.map { entity ->
+                val dynamic = modelsByProvider[entity.id].orEmpty().map { it.toDomain() }
+                entity.toDomain(dynamic)
+            }
         }
+    }
+
+    suspend fun getProviderById(providerId: String): AiProvider? = withContext(Dispatchers.IO) {
+        val entity = providerDao.getById(providerId) ?: return@withContext null
+        val dynamic = gatewayModelDao.getForProvider(providerId).map { it.toDomain() }
+        entity.toDomain(dynamic)
     }
 
     suspend fun getDecryptedApiKey(providerId: String): String = withContext(Dispatchers.IO) {
@@ -151,52 +199,107 @@ class StudioRepository(
         KeystoreCryptoManager.decrypt(entity.encryptedApiKey)
     }
 
+    suspend fun getDecryptedCustomHeaders(providerId: String): List<CustomHeaderEntry> = withContext(Dispatchers.IO) {
+        val entity = providerDao.getById(providerId) ?: return@withContext emptyList()
+        if (entity.encryptedCustomHeadersJson.isBlank()) return@withContext emptyList()
+        val decryptedJson = KeystoreCryptoManager.decrypt(entity.encryptedCustomHeadersJson)
+        GatewayHeaderCodec.decode(decryptedJson)
+    }
+
     suspend fun saveProviderConfig(
         accountId: String,
         existingId: String?,
         type: ProviderType,
+        apiFormat: ApiFormat = type.defaultApiFormat,
         displayName: String,
         baseUrl: String,
+        modelCatalogUrl: String = "",
         plainApiKey: String?,
+        customHeaders: List<CustomHeaderEntry>? = null,
         defaultModelId: String,
         customModelsCsv: String,
         supportsImageGen: Boolean,
         supportsVideoGen: Boolean,
         supportsImageToVideo: Boolean,
-        maxVideoDurationSec: Int
-    ) = withContext(Dispatchers.IO) {
-        val id = existingId ?: "${accountId}_custom_${UUID.randomUUID().toString().take(8)}"
+        maxVideoDurationSec: Int,
+        fallbackProviderId: String? = null,
+        fallbackModelId: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        val prefix = if (type.isGateway) "gw" else "custom"
+        val id = existingId ?: "${accountId}_${prefix}_${UUID.randomUUID().toString().take(8)}"
         val previous = existingId?.let { providerDao.getById(it) }
+        val validatedBaseUrl = if (type == ProviderType.FIREBASE_GEMINI) {
+            type.defaultBaseUrl
+        } else {
+            val raw = baseUrl.trim().ifBlank { type.defaultBaseUrl }
+            GatewayUrlResolver.validateHttpsBaseUrl(raw)
+        }
+        val cleanCatalogUrl = modelCatalogUrl.trim().let {
+            if (it.isNotEmpty()) GatewayUrlResolver.validateHttpsBaseUrl(it) else ""
+        }
         val encryptedKey = when {
             plainApiKey == null -> previous?.encryptedApiKey.orEmpty()
             plainApiKey.isBlank() -> ""
             else -> KeystoreCryptoManager.encrypt(plainApiKey.trim())
         }
+        val encryptedHeaders = when (customHeaders) {
+            null -> previous?.encryptedCustomHeadersJson.orEmpty()
+            else -> {
+                val encoded = GatewayHeaderCodec.encode(customHeaders)
+                if (encoded.isBlank()) "" else KeystoreCryptoManager.encrypt(encoded)
+            }
+        }
         val hasKey = encryptedKey.isNotEmpty()
         val status = when {
             type == ProviderType.FIREBASE_GEMINI -> ProviderConnectionStatus.READY
-            !type.requiresApiKey && baseUrl.isNotBlank() -> ProviderConnectionStatus.READY
+            !type.requiresApiKey && validatedBaseUrl.isNotBlank() -> ProviderConnectionStatus.READY
             hasKey -> ProviderConnectionStatus.READY
             else -> ProviderConnectionStatus.UNCONFIGURED
         }
+        val resolvedDefaultModel = defaultModelId.trim().ifBlank {
+            if (type.isGateway) "" else "gemini-4-hydrogen"
+        }
+        val normalizedCustomModels = customModelsCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        if (resolvedDefaultModel.isNotBlank() && type.isGateway && resolvedDefaultModel !in normalizedCustomModels) {
+            // Preserve explicitly entered custom model ID so gateway can immediately route even without /models
+            val dynamicIds = existingId?.let { gatewayModelDao.getForProvider(it).map { m -> m.modelId }.toSet() }.orEmpty()
+            if (resolvedDefaultModel !in dynamicIds) {
+                normalizedCustomModels.add(0, resolvedDefaultModel)
+            }
+        }
+
         val entity = ProviderConfigEntity(
             id = id,
             accountId = accountId,
             providerType = type.name,
+            apiFormat = apiFormat.name,
+            isGateway = type.isGateway || (previous?.isGateway == true),
             displayName = displayName.trim().ifBlank { type.label },
-            baseUrl = baseUrl.trim().ifBlank { type.defaultBaseUrl },
+            baseUrl = validatedBaseUrl,
+            modelCatalogUrl = cleanCatalogUrl,
             encryptedApiKey = encryptedKey,
-            defaultModelId = defaultModelId.trim().ifBlank { "gemini-4-hydrogen" },
-            customModelsCsv = customModelsCsv,
+            encryptedCustomHeadersJson = encryptedHeaders,
+            defaultModelId = resolvedDefaultModel,
+            customModelsCsv = normalizedCustomModels.distinct().joinToString(","),
             supportsImageGen = supportsImageGen,
             supportsVideoGen = supportsVideoGen,
             supportsImageToVideo = supportsImageToVideo,
             maxVideoDurationSec = maxVideoDurationSec.coerceIn(4, 60),
+            fallbackProviderId = fallbackProviderId?.takeIf { it.isNotBlank() && it != id },
+            fallbackModelId = fallbackModelId?.takeIf { it.isNotBlank() },
             status = status.name,
             lastStatusMessage = if (status == ProviderConnectionStatus.READY) "Configured" else "API key missing",
+            lastConnectedAt = previous?.lastConnectedAt ?: 0L,
+            totalPromptTokens = previous?.totalPromptTokens ?: 0L,
+            totalCompletionTokens = previous?.totalCompletionTokens ?: 0L,
+            totalRequests = previous?.totalRequests ?: 0,
             updatedAt = System.currentTimeMillis()
         )
         providerDao.upsert(entity)
+        id
     }
 
     suspend fun deleteApiKey(providerId: String) = withContext(Dispatchers.IO) {
@@ -217,6 +320,7 @@ class StudioRepository(
     }
 
     suspend fun deleteCustomProvider(providerId: String) = withContext(Dispatchers.IO) {
+        gatewayModelDao.deleteForProvider(providerId)
         providerDao.deleteById(providerId)
     }
 
@@ -224,19 +328,41 @@ class StudioRepository(
         providerId: String,
         status: ProviderConnectionStatus,
         message: String,
-        discoveredModelIds: List<String>
+        discoveredModels: List<AiModelInfo> = emptyList(),
+        discoveredModelIds: List<String> = emptyList()
     ) = withContext(Dispatchers.IO) {
         val entity = providerDao.getById(providerId) ?: return@withContext
-        val existingModels = entity.customModelsCsv.split(",")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        val mergedModels = (existingModels + discoveredModelIds).distinct().take(100)
+        if (discoveredModels.isNotEmpty()) {
+            gatewayModelDao.deleteForProvider(providerId)
+            gatewayModelDao.upsertAll(discoveredModels.map { it.toCachedEntity(entity.accountId) })
+        }
+        val firstUsableModel = discoveredModels.firstOrNull { it.supportsChat }?.id
+            ?: discoveredModels.firstOrNull()?.id
+            ?: discoveredModelIds.firstOrNull()
+        val nextDefaultModel = entity.defaultModelId.ifBlank { firstUsableModel.orEmpty() }
+        val now = System.currentTimeMillis()
         providerDao.upsert(
             entity.copy(
-                customModelsCsv = mergedModels.joinToString(","),
+                defaultModelId = nextDefaultModel,
                 status = status.name,
                 lastStatusMessage = message,
-                updatedAt = System.currentTimeMillis()
+                lastConnectedAt = if (status == ProviderConnectionStatus.CONNECTED) now else entity.lastConnectedAt,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun recordProviderUsage(
+        providerId: String,
+        promptTokens: Long,
+        completionTokens: Long
+    ) = withContext(Dispatchers.IO) {
+        val entity = providerDao.getById(providerId) ?: return@withContext
+        providerDao.upsert(
+            entity.copy(
+                totalPromptTokens = entity.totalPromptTokens + promptTokens.coerceAtLeast(0L),
+                totalCompletionTokens = entity.totalCompletionTokens + completionTokens.coerceAtLeast(0L),
+                totalRequests = entity.totalRequests + 1
             )
         )
     }
@@ -779,16 +905,25 @@ class StudioRepository(
         firestoreSync.upsertUserProfile(displayName, email, photoUrl)
     }
 
-    private fun ProviderConfigEntity.toDomain(): AiProvider {
+    private fun ProviderConfigEntity.toDomain(
+        dynamicModels: List<AiModelInfo> = emptyList()
+    ): AiProvider {
         val type = ProviderType.entries.firstOrNull { it.name == providerType } ?: ProviderType.CUSTOM_OPENAI
+        val resolvedFormat = ApiFormat.entries.firstOrNull { it.name == apiFormat } ?: type.defaultApiFormat
         val plainKey = KeystoreCryptoManager.decrypt(encryptedApiKey)
         val hasKey = plainKey.isNotBlank()
+        val headerNames = if (encryptedCustomHeadersJson.isBlank()) {
+            emptyList()
+        } else {
+            GatewayHeaderCodec.decode(KeystoreCryptoManager.decrypt(encryptedCustomHeadersJson)).map { it.name }
+        }
         val statusEnum = ProviderConnectionStatus.entries.firstOrNull { it.name == status }
             ?: ProviderConnectionStatus.UNCONFIGURED
         val models = DefaultModelCatalog.builtInModelsFor(
             providerId = id,
             type = type,
             customModelsCsv = customModelsCsv,
+            dynamicModels = dynamicModels,
             supportsVideoGen = supportsVideoGen,
             supportsImageToVideo = supportsImageToVideo,
             maxVideoDurationSec = maxVideoDurationSec
@@ -797,20 +932,76 @@ class StudioRepository(
             id = id,
             accountId = accountId,
             type = type,
+            apiFormat = resolvedFormat,
+            isGateway = type.isGateway || isGateway,
             displayName = displayName,
             baseUrl = baseUrl,
+            modelCatalogUrl = modelCatalogUrl,
             apiKeyMasked = KeystoreCryptoManager.maskKey(plainKey),
             hasApiKey = hasKey,
+            customHeadersCount = headerNames.size,
+            customHeaderNames = headerNames,
+            customModelsCsv = customModelsCsv,
             defaultModelId = defaultModelId,
             models = models,
             supportsImageGen = supportsImageGen,
             supportsVideoGen = supportsVideoGen,
             supportsImageToVideo = supportsImageToVideo,
             maxVideoDurationSec = maxVideoDurationSec,
+            fallbackProviderId = fallbackProviderId,
+            fallbackModelId = fallbackModelId,
             status = statusEnum,
-            lastStatusMessage = lastStatusMessage
+            lastStatusMessage = lastStatusMessage,
+            lastConnectedAt = lastConnectedAt,
+            totalPromptTokens = totalPromptTokens,
+            totalCompletionTokens = totalCompletionTokens,
+            totalRequests = totalRequests
         )
     }
+
+    private fun CachedGatewayModelEntity.toDomain(): AiModelInfo {
+        val tier = PricingTier.entries.firstOrNull { it.name == pricingTier } ?: PricingTier.UNKNOWN
+        return AiModelInfo(
+            id = modelId,
+            displayName = displayName,
+            providerId = providerId,
+            supportsChat = supportsChat,
+            supportsVision = supportsVision,
+            supportsTools = supportsTools,
+            supportsImageGen = supportsImageGen,
+            supportsVideoGen = supportsVideoGen,
+            contextLength = contextLength,
+            inputPricePerMillion = inputPricePerMillion,
+            outputPricePerMillion = outputPricePerMillion,
+            pricingTier = tier,
+            category = category,
+            isFromDynamicCatalog = true,
+            badge = when {
+                tier == PricingTier.VERIFIED_FREE -> "Free"
+                supportsVision -> "Vision"
+                supportsTools -> "Tools"
+                else -> category.ifBlank { "Chat" }
+            }
+        )
+    }
+
+    private fun AiModelInfo.toCachedEntity(accountId: String) = CachedGatewayModelEntity(
+        providerId = providerId,
+        modelId = id,
+        accountId = accountId,
+        displayName = displayName,
+        supportsChat = supportsChat,
+        supportsVision = supportsVision,
+        supportsTools = supportsTools,
+        supportsImageGen = supportsImageGen,
+        supportsVideoGen = supportsVideoGen,
+        contextLength = contextLength,
+        inputPricePerMillion = inputPricePerMillion,
+        outputPricePerMillion = outputPricePerMillion,
+        pricingTier = pricingTier.name,
+        category = category,
+        fetchedAt = System.currentTimeMillis()
+    )
 
     private fun MessageEntity.toDecrypted() = DecryptedMessage(
         id = id,

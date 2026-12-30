@@ -45,18 +45,33 @@ import kotlin.math.sin
 @Composable
 fun SmpCrownLogo(
     modifier: Modifier = Modifier,
-    size: Dp = 44.dp
+    size: Dp = 44.dp,
+    animated: Boolean = true
 ) {
+    val settings = LocalStudioSettings.current
+    val accent = LocalStudioAccent.current
+    val doAnimate = animated && shouldAnimate(settings)
+    val glowPhase = rememberConditionalInfinitePhase(
+        enabled = doAnimate,
+        durationMillis = (2600 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(1300, 5200),
+        label = "crown_halo"
+    )
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        val haloPulse = if (doAnimate) 0.34f + 0.14f * sin(glowPhase.value) else 0.42f
 
-        // Subtle warm golden aura behind crown
+        // Animated warm golden & neon halo behind crown
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(Color(0xFFFFD54F).copy(alpha = 0.42f), Color.Transparent)
+                listOf(
+                    Color(0xFFFFD54F).copy(alpha = (haloPulse * accent.neonIntensity).coerceAtMost(0.7f)),
+                    SmpNeonPurple.copy(alpha = (0.18f * accent.neonIntensity).coerceAtMost(0.4f)),
+                    Color.Transparent
+                )
             ),
-            radius = w * 0.62f,
+            radius = w * 0.68f,
             center = Offset(w * 0.5f, h * 0.55f)
         )
 
@@ -111,24 +126,17 @@ fun CuteAiRobotIllustration(
     val animate = shouldAnimate(settings)
     val speed = settings.animationIntensity.speedMultiplier
 
-    val floatPhase = if (animate) {
-        val inf = rememberInfiniteTransition(label = "robot_anim")
-        val v by inf.animateFloat(
-            initialValue = 0f,
-            targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween((2400 / speed).toInt().coerceIn(1100, 4200), easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "robot_phase"
-        )
-        v
-    } else 0f
+    val floatPhaseState = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (2400 / speed).toInt().coerceIn(1100, 4200),
+        label = "robot_anim"
+    )
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val bobY = sin(floatPhase) * h * 0.025f
+        val floatPhase = if (animate) floatPhaseState.value else 0f
+        val bobY = sin(floatPhase) * h * 0.028f
         val waveAngle = if (animate) -16f + 18f * sin(floatPhase * 2f) else -10f
 
         // Ground neon glow shadow
@@ -308,21 +316,17 @@ fun NeonBrainArtwork(
     val accent = LocalStudioAccent.current
     val animate = shouldAnimate(settings)
 
-    val pulse = if (animate) {
-        val inf = rememberInfiniteTransition(label = "brain_pulse")
-        val v by inf.animateFloat(
-            initialValue = 0.7f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "brain_glow"
-        )
-        v
-    } else 0.85f
+    val pulsePhase = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (1800 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(900, 3600),
+        label = "brain_pulse"
+    )
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
         val center = Offset(w * 0.5f, h * 0.5f)
+        val pulse = if (animate) 0.72f + 0.28f * (0.5f + 0.5f * sin(pulsePhase.value)) else 0.85f
 
         // Radiant blue/purple glow backdrop
         drawCircle(
@@ -383,26 +387,21 @@ fun AnimatedNeonParticleField(
     modifier: Modifier = Modifier
 ) {
     val settings = LocalStudioSettings.current
+    val accent = LocalStudioAccent.current
+    if (!settings.particleEffectsEnabled) return
     val animate = shouldAnimate(settings)
     val speed = settings.animationIntensity.speedMultiplier
 
-    val drift = if (animate) {
-        val inf = rememberInfiniteTransition(label = "particles")
-        val v by inf.animateFloat(
-            initialValue = 0f,
-            targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween((6500 / speed).toInt().coerceIn(3000, 12000), easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "particles_phase"
-        )
-        v
-    } else 0.4f
+    val driftState = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (6500 / speed).toInt().coerceIn(3000, 12000),
+        label = "particles_phase"
+    )
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val drift = if (animate) driftState.value else 0.4f
         val seeds = listOf(
             Triple(0.12f, 0.14f, 3.2f),
             Triple(0.86f, 0.18f, 4.0f),
@@ -416,16 +415,16 @@ fun AnimatedNeonParticleField(
             Triple(0.68f, 0.25f, 2.9f)
         )
         seeds.forEachIndexed { idx, (px, py, r) ->
-            val dx = sin(drift + idx * 0.9f) * w * 0.02f
-            val dy = cos(drift * 0.8f + idx * 1.1f) * h * 0.015f
-            val alpha = 0.35f + 0.45f * (0.5f + 0.5f * sin(drift + idx))
+            val dx = sin(drift + idx * 0.9f) * w * 0.022f
+            val dy = cos(drift * 0.8f + idx * 1.1f) * h * 0.016f
+            val alpha = (0.32f + 0.42f * (0.5f + 0.5f * sin(drift + idx))) * accent.neonIntensity.coerceAtMost(1.2f)
             val color = when (idx % 3) {
                 0 -> SmpGlowCyan
                 1 -> SmpNeonPurple
                 else -> SmpNeonPink
             }
             drawCircle(
-                color = color.copy(alpha = alpha),
+                color = color.copy(alpha = alpha.coerceIn(0.08f, 0.95f)),
                 radius = r * 1.4f,
                 center = Offset(w * px + dx, h * py + dy)
             )

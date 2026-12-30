@@ -14,6 +14,14 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
@@ -40,6 +49,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -62,9 +73,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -79,9 +96,12 @@ import com.example.ui.components.GlassStudioCard
 import com.example.ui.components.GradientNeonButton
 import com.example.ui.components.ThinkingIndicator
 import com.example.ui.components.performStudioHaptic
+import com.example.ui.components.rememberConditionalInfinitePhase
+import com.example.ui.components.shouldAnimate
 import com.example.ui.theme.LocalStudioAccent
 import com.example.ui.theme.LocalStudioSettings
 import com.example.ui.theme.SmpElectricBlue
+import com.example.ui.theme.SmpGlowCyan
 import com.example.ui.theme.SmpNeonPink
 import com.example.ui.theme.SmpNeonPurple
 import com.example.viewmodel.StudiosViewModel
@@ -176,6 +196,7 @@ fun VideoStudioScreen(
                         onClick = { isImageToVideoMode = false },
                         shape = RoundedCornerShape(50),
                         color = if (!isImageToVideoMode) SmpNeonPurple else Color.Transparent,
+                        contentColor = if (!isImageToVideoMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     ) {
                         Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -191,6 +212,7 @@ fun VideoStudioScreen(
                         onClick = { isImageToVideoMode = true },
                         shape = RoundedCornerShape(50),
                         color = if (isImageToVideoMode) SmpNeonPurple else Color.Transparent,
+                        contentColor = if (isImageToVideoMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     ) {
                         Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -255,6 +277,7 @@ fun VideoStudioScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = accent.gradientStart.copy(alpha = 0.14f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -394,88 +417,192 @@ fun VideoStudioScreen(
             }
         }
 
-        // Video Status & Real Playback
+        // Video Status & Real Playback with Animated Loading & Preview Transition
         item {
-            when (val st = videoState) {
-                is VideoStudioState.Idle -> Unit
-                is VideoStudioState.Loading -> {
-                    GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            ThinkingIndicator(label = st.statusText)
-                        }
-                    }
-                }
-                is VideoStudioState.Success -> {
-                    GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        val controller = MediaController(ctx)
-                                        controller.setAnchorView(this)
-                                        setMediaController(controller)
-                                        setVideoURI(Uri.parse(st.videoUrl))
-                                        setOnPreparedListener { mp ->
-                                            mp.isLooping = true
-                                            start()
+            val animate = shouldAnimate(settings)
+            val loadingPhase = rememberConditionalInfinitePhase(
+                enabled = animate && videoState is VideoStudioState.Loading,
+                durationMillis = 1600,
+                targetValue = 1f,
+                label = "video_progress"
+            )
+
+            AnimatedContent(
+                targetState = videoState,
+                transitionSpec = {
+                    (fadeIn(tween(if (animate) 280 else 0)) + scaleIn(initialScale = 0.94f)) togetherWith
+                        fadeOut(tween(if (animate) 180 else 0))
+                },
+                label = "video_state_anim"
+            ) { st ->
+                when (st) {
+                    is VideoStudioState.Idle -> Unit
+                    is VideoStudioState.Loading -> {
+                        GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            rotate(degrees = loadingPhase.value * 360f) {
+                                                drawArc(
+                                                    brush = Brush.sweepGradient(listOf(SmpGlowCyan, SmpNeonPurple, SmpNeonPink, SmpGlowCyan)),
+                                                    startAngle = 0f,
+                                                    sweepAngle = 270f,
+                                                    useCenter = false,
+                                                    style = Stroke(width = 5f, cap = StrokeCap.Round)
+                                                )
+                                            }
                                         }
                                     }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                                        val req = DownloadManager.Request(Uri.parse(st.videoUrl))
-                                            .setTitle("SMP AI Video")
-                                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "SMP_AI_${System.currentTimeMillis()}.mp4")
-                                        dm.enqueue(req)
-                                        downloadMsg = "Downloading video to Movies folder..."
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Download")
+                                    ThinkingIndicator(label = st.statusText)
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, st.videoUrl)
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Share Video Link"))
-                                    },
-                                    modifier = Modifier.weight(1f)
+                                // Moving Neon Gradient Progress Bar
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
                                 ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Share")
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        cornerRadius = CornerRadius(12f, 12f)
+                                    )
+                                    val barW = size.width * 0.42f
+                                    val x = (size.width + barW) * loadingPhase.value - barW
+                                    drawRoundRect(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(SmpGlowCyan, SmpElectricBlue, SmpNeonPurple, SmpNeonPink),
+                                            startX = x,
+                                            endX = x + barW
+                                        ),
+                                        topLeft = Offset(x, 0f),
+                                        size = Size(barW, size.height),
+                                        cornerRadius = CornerRadius(12f, 12f)
+                                    )
                                 }
-                            }
-                            if (downloadMsg != null) {
-                                Text(downloadMsg!!, style = MaterialTheme.typography.bodySmall, color = accent.gradientStart)
                             }
                         }
                     }
-                }
-                is VideoStudioState.Error -> {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = st.message,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(16.dp)
-                        )
+                    is VideoStudioState.Success -> {
+                        var isPlaying by remember(st.videoUrl) { mutableStateOf(true) }
+                        var videoViewRef by remember(st.videoUrl) { mutableStateOf<VideoView?>(null) }
+
+                        GlassStudioCard(highlightBorder = true, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                ) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            VideoView(ctx).apply {
+                                                val controller = MediaController(ctx)
+                                                controller.setAnchorView(this)
+                                                setMediaController(controller)
+                                                setVideoURI(Uri.parse(st.videoUrl))
+                                                setOnPreparedListener { mp ->
+                                                    mp.isLooping = true
+                                                    start()
+                                                    isPlaying = true
+                                                }
+                                                videoViewRef = this
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            val vv = videoViewRef
+                                            if (vv != null) {
+                                                if (isPlaying) {
+                                                    vv.pause()
+                                                    isPlaying = false
+                                                } else {
+                                                    vv.start()
+                                                    isPlaying = true
+                                                }
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.56f),
+                                        contentColor = Color.White,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Crossfade(targetState = isPlaying, label = "play_pause_morph") { playing ->
+                                                Icon(
+                                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = if (playing) "Pause video" else "Play video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                                            val req = DownloadManager.Request(Uri.parse(st.videoUrl))
+                                                .setTitle("SMP AI Video")
+                                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                                .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "SMP_AI_${System.currentTimeMillis()}.mp4")
+                                            dm.enqueue(req)
+                                            downloadMsg = "Downloading video to Movies folder..."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Download")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, st.videoUrl)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Share Video Link"))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Share")
+                                    }
+                                }
+                                if (downloadMsg != null) {
+                                    Text(downloadMsg!!, style = MaterialTheme.typography.bodySmall, color = accent.gradientStart)
+                                }
+                            }
+                        }
+                    }
+                    is VideoStudioState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                            contentColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = st.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -521,7 +648,14 @@ fun VideoStudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             pair.forEach { item ->
-                                GlassStudioCard(modifier = Modifier.weight(1f)) {
+                                GlassStudioCard(
+                                    enableTilt = true,
+                                    onClick = {
+                                        view.performStudioHaptic(settings)
+                                        onOpenHistory()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Box(
                                             modifier = Modifier

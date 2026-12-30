@@ -18,6 +18,7 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -115,12 +117,18 @@ import com.example.ai.AiModelInfo
 import com.example.ai.AiProvider
 import com.example.data.local.ConversationEntity
 import com.example.data.repository.DecryptedMessage
+import com.example.ui.components.AiOrbState
+import com.example.ui.components.AiStatusOrb
 import com.example.ui.components.CreatorAnimeAvatar
 import com.example.ui.components.CuteAiRobotIllustration
 import com.example.ui.components.GlassStudioCard
 import com.example.ui.components.MarkdownMessageView
+import com.example.ui.components.StudioAnimatedToast
 import com.example.ui.components.ThinkingIndicator
+import com.example.ui.components.ToastTone
 import com.example.ui.components.performStudioHaptic
+import com.example.ui.components.rememberConditionalInfinitePhase
+import com.example.ui.components.shouldAnimate
 import com.example.ui.theme.LocalStudioAccent
 import com.example.ui.theme.LocalStudioSettings
 import com.example.ui.theme.SmpElectricBlue
@@ -141,6 +149,7 @@ fun ChatScreen(
     userPhotoUrl: String?,
     onOpenDrawer: () -> Unit,
     onOpenModelSelector: () -> Unit,
+    onToggleStreaming: ((Boolean) -> Unit)? = null,
     onNavigateRoute: (String) -> Unit
 ) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
@@ -168,6 +177,8 @@ fun ChatScreen(
     var isVoiceRecording by remember { mutableStateOf(false) }
     var voiceStatusError by remember { mutableStateOf<String?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var toastMsg by remember { mutableStateOf<String?>(null) }
+    val animate = shouldAnimate(settings)
 
     val listState = rememberLazyListState()
 
@@ -302,34 +313,45 @@ fun ChatScreen(
     }
 
     val isGenerating = streamState is ChatStreamState.Thinking || streamState is ChatStreamState.Streaming
+    val orbState = when {
+        streamState is ChatStreamState.Error -> AiOrbState.ERROR
+        streamState is ChatStreamState.Thinking -> AiOrbState.THINKING
+        streamState is ChatStreamState.Streaming -> AiOrbState.GENERATING
+        isVoiceRecording -> AiOrbState.SPEAKING
+        else -> AiOrbState.IDLE
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-    ) {
-        // Screen 3 Reference Header: Robot Avatar + SMP AI Studio + Online dot + Voice Call + Model Pill + More
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .fillMaxSize()
+                .imePadding()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                IconButton(onClick = onOpenDrawer) {
-                    Icon(Icons.Rounded.Menu, contentDescription = "Open menu")
-                }
-                CuteAiRobotIllustration(size = 36.dp)
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SMP AI Studio",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            // Screen 3 Reference Header: Multi-state AI Orb + Robot Avatar + SMP AI Studio + Voice Call + More
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "Open menu")
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        AiStatusOrb(state = orbState, size = 40.dp)
+                        CuteAiRobotIllustration(size = 28.dp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "SMP AI Studio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box(
                             modifier = Modifier
@@ -338,7 +360,7 @@ fun ChatScreen(
                                 .background(StatusSuccess)
                         )
                         Text(
-                            text = "Online • ${activeModel?.displayName ?: "Gemini 4"}",
+                            text = "${activeProvider?.displayName ?: "Provider"} • ${activeModel?.displayName ?: activeProvider?.defaultModelId?.ifBlank { "Select Model" } ?: "Select Model"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = StatusSuccess,
                             maxLines = 1,
@@ -389,11 +411,27 @@ fun ChatScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("AI Providers Settings") },
+                            text = { Text("Model Explorer") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onNavigateRoute("model_explorer")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("AI Providers & Gateways") },
                             leadingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
                                 onNavigateRoute("providers")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add AI Gateway") },
+                            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onNavigateRoute("add_gateway")
                             }
                         )
                         DropdownMenuItem(
@@ -474,14 +512,21 @@ fun ChatScreen(
                 ) {
                     items(messages, key = { it.id }) { msg ->
                         val isUser = msg.role == "user"
-                        ChatBubbleItem(
-                            message = msg,
-                            userPhotoUrl = userPhotoUrl,
-                            isLastAssistant = !isUser && msg.id == messages.lastOrNull { it.role == "assistant" }?.id,
-                            onCopy = {
-                                view.performStudioHaptic(settings)
-                                clipboard.setText(AnnotatedString(msg.content))
-                            },
+                        Box(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(if (animate) 220 else 0),
+                                placementSpec = tween(if (animate) 220 else 0)
+                            )
+                        ) {
+                            ChatBubbleItem(
+                                message = msg,
+                                userPhotoUrl = userPhotoUrl,
+                                isLastAssistant = !isUser && msg.id == messages.lastOrNull { it.role == "assistant" }?.id,
+                                onCopy = {
+                                    view.performStudioHaptic(settings)
+                                    clipboard.setText(AnnotatedString(msg.content))
+                                    toastMsg = "Copied to clipboard"
+                                },
                             onShare = {
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -507,6 +552,7 @@ fun ChatScreen(
                                 viewModel.setMessageFeedback(msg, "dislike")
                             }
                         )
+                        }
                     }
 
                     when (val st = streamState) {
@@ -539,6 +585,7 @@ fun ChatScreen(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                    contentColor = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -569,6 +616,7 @@ fun ChatScreen(
         Surface(
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -699,6 +747,7 @@ fun ChatScreen(
                             },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.error,
+                            contentColor = Color.White,
                             modifier = Modifier.size(48.dp).testTag("chat_stop_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -707,6 +756,11 @@ fun ChatScreen(
                         }
                     } else {
                         val canSend = (inputPrompt.isNotBlank() || attachedBitmap != null) && activeProvider != null && activeModel != null
+                        val sendGlowPhase = rememberConditionalInfinitePhase(
+                            enabled = animate && canSend,
+                            durationMillis = 1600,
+                            label = "chat_send_glow"
+                        )
                         Surface(
                             onClick = {
                                 if (canSend) {
@@ -731,8 +785,23 @@ fun ChatScreen(
                             },
                             shape = CircleShape,
                             color = Color.Transparent,
+                            contentColor = if (canSend) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(48.dp)
+                                .drawBehind {
+                                    if (canSend) {
+                                        val pulse = 0.25f + 0.18f * kotlin.math.sin(sendGlowPhase.value)
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                listOf(
+                                                    SmpNeonPurple.copy(alpha = (pulse * accent.neonIntensity).coerceAtMost(0.65f)),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            radius = size.maxDimension * 0.72f
+                                        )
+                                    }
+                                }
                                 .clip(CircleShape)
                                 .background(
                                     if (canSend) Brush.linearGradient(listOf(SmpElectricBlue, SmpNeonPurple, SmpNeonPink))
@@ -783,9 +852,25 @@ fun ChatScreen(
                         leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(activeProvider?.displayName?.substringBefore(" ") ?: "Provider") }
                     )
+                    if (onToggleStreaming != null) {
+                        FilterChip(
+                            selected = settings.streamingEnabled,
+                            onClick = { onToggleStreaming(!settings.streamingEnabled) },
+                            label = { Text(if (settings.streamingEnabled) "Stream: ON" else "Stream: OFF") },
+                            modifier = Modifier.testTag("chat_streaming_chip")
+                        )
+                    }
                 }
             }
         }
+        }
+
+        StudioAnimatedToast(
+            message = toastMsg,
+            tone = ToastTone.SUCCESS,
+            onDismiss = { toastMsg = null },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 
     // Conversations Search & Management Sheet

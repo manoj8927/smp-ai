@@ -1,12 +1,13 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -45,9 +47,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -59,6 +65,7 @@ import com.example.ui.theme.SmpElectricBlue
 import com.example.ui.theme.SmpGlowCyan
 import com.example.ui.theme.SmpNeonPink
 import com.example.ui.theme.SmpNeonPurple
+import kotlin.math.sin
 
 private data class BottomTabSpec(
     val route: String,
@@ -79,16 +86,17 @@ fun SmpStudioBottomBar(
     val view = LocalView.current
     val animate = shouldAnimate(settings)
 
-    val orbPulse = if (animate) {
-        val inf = rememberInfiniteTransition(label = "center_orb")
-        val v by inf.animateFloat(
-            initialValue = 0.96f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "orb_scale"
-        )
-        v
-    } else 1f
+    val orbPulsePhase = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (1800 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(900, 3600),
+        label = "center_orb_pulse"
+    )
+    val orbRingRot = rememberConditionalInfinitePhase(
+        enabled = animate,
+        durationMillis = (3400 / settings.animationIntensity.speedMultiplier).toInt().coerceIn(1600, 6500),
+        targetValue = 360f,
+        label = "center_orb_ring"
+    )
 
     val leftTabs = listOf(
         BottomTabSpec("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
@@ -102,13 +110,14 @@ fun SmpStudioBottomBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = if (accent.isDark) 0.96f else 0.98f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = 1.dp,
             brush = Brush.horizontalGradient(
                 listOf(
-                    accent.gradientStart.copy(alpha = 0.35f),
-                    accent.gradientEnd.copy(alpha = 0.55f),
-                    accent.accentPink.copy(alpha = 0.35f)
+                    accent.gradientStart.copy(alpha = 0.35f * accent.neonIntensity),
+                    accent.gradientEnd.copy(alpha = 0.55f * accent.neonIntensity),
+                    accent.accentPink.copy(alpha = 0.35f * accent.neonIntensity)
                 )
             )
         ),
@@ -127,6 +136,8 @@ fun SmpStudioBottomBar(
                 BottomTabItem(
                     spec = tab,
                     selected = currentRoute == tab.route,
+                    animate = animate,
+                    pulsePhase = orbPulsePhase.value,
                     onClick = {
                         view.performStudioHaptic(settings)
                         onSelectRoute(tab.route)
@@ -134,7 +145,7 @@ fun SmpStudioBottomBar(
                 )
             }
 
-            // Center Glowing AI Assistant Orb
+            // Center Glowing AI Assistant Orb with rotating neon outer energy halo
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -149,28 +160,52 @@ fun SmpStudioBottomBar(
                     .testTag("bottom_nav_ai_assistant")
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .scale(orbPulse)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(SmpGlowCyan, SmpElectricBlue, SmpNeonPurple, SmpNeonPink)
-                            )
-                        )
-                        .border(
-                            width = 2.dp,
-                            color = Color.White.copy(alpha = 0.65f),
-                            shape = CircleShape
-                        ),
+                    modifier = Modifier.size(62.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "AI Assistant",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
+                    if (animate || currentRoute == "chat") {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            rotate(degrees = orbRingRot.value) {
+                                drawArc(
+                                    brush = Brush.sweepGradient(
+                                        listOf(SmpGlowCyan, SmpNeonPurple, SmpNeonPink, SmpGlowCyan)
+                                    ),
+                                    startAngle = 0f,
+                                    sweepAngle = if (currentRoute == "chat") 360f else 240f,
+                                    useCenter = false,
+                                    style = Stroke(width = 3.2f, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .graphicsLayer {
+                                val s = if (animate) 0.97f + 0.055f * sin(orbPulsePhase.value) else 1f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(SmpGlowCyan, SmpElectricBlue, SmpNeonPurple, SmpNeonPink)
+                                )
+                            )
+                            .border(
+                                width = 2.dp,
+                                color = Color.White.copy(alpha = 0.72f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "AI Assistant",
+                            tint = Color.White,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
                 }
             }
 
@@ -178,6 +213,8 @@ fun SmpStudioBottomBar(
                 BottomTabItem(
                     spec = tab,
                     selected = currentRoute == tab.route,
+                    animate = animate,
+                    pulsePhase = orbPulsePhase.value,
                     onClick = {
                         view.performStudioHaptic(settings)
                         onSelectRoute(tab.route)
@@ -192,27 +229,64 @@ fun SmpStudioBottomBar(
 private fun BottomTabItem(
     spec: BottomTabSpec,
     selected: Boolean,
+    animate: Boolean,
+    pulsePhase: Float,
     onClick: () -> Unit
 ) {
     val accent = LocalStudioAccent.current
-    val contentColor = if (selected) accent.gradientStart else MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) accent.gradientStart else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(if (animate) 220 else 0),
+        label = "tab_color"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected && animate) 1.15f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
+        label = "tab_scale"
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .drawBehind {
+                if (selected) {
+                    val glowPulse = if (animate) 0.18f + 0.09f * sin(pulsePhase) else 0.20f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.gradientStart.copy(alpha = (glowPulse * accent.neonIntensity).coerceAtMost(0.45f)),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = size.maxDimension * 0.65f
+                        )
+                    )
+                }
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("bottom_nav_${spec.route}")
     ) {
-        Icon(
-            imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
-            contentDescription = spec.label,
-            tint = contentColor,
-            modifier = Modifier.size(22.dp)
-        )
+        Crossfade(
+            targetState = selected,
+            animationSpec = tween(if (animate) 180 else 0),
+            label = "tab_icon_morph"
+        ) { isSel ->
+            Icon(
+                imageVector = if (isSel) spec.selectedIcon else spec.unselectedIcon,
+                contentDescription = spec.label,
+                tint = contentColor,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+            )
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = spec.label,

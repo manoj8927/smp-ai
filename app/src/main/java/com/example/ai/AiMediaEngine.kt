@@ -60,7 +60,12 @@ class AiMediaEngine(
             )
 
             ProviderType.OPENAI,
-            ProviderType.CUSTOM_OPENAI -> generateOpenAiCompatibleImage(
+            ProviderType.XKIRO,
+            ProviderType.OPENROUTER,
+            ProviderType.TOGETHER,
+            ProviderType.FIREWORKS,
+            ProviderType.CUSTOM_OPENAI,
+            ProviderType.CUSTOM_GATEWAY -> generateOpenAiCompatibleImage(
                 provider = provider,
                 apiKey = apiKey,
                 modelId = modelId,
@@ -69,7 +74,7 @@ class AiMediaEngine(
             )
 
             else -> throw IllegalStateException(
-                "${provider.displayName} does not support image generation. Switch to Google Gemini (Studio Cloud), OpenAI, or a Custom Image endpoint."
+                "${provider.displayName} does not support image generation. Switch to Google Gemini (Studio Cloud), OpenAI, or an Image Gateway."
             )
         }
     }

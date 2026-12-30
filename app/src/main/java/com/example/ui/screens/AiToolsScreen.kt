@@ -790,6 +790,7 @@ fun AiToolsScreen(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                            contentColor = MaterialTheme.colorScheme.error,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(st.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))

@@ -17,14 +17,19 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
-class FirestoreSyncRepository(private val db: FirebaseFirestore) {
-    constructor(context: Context) : this(
+class FirestoreSyncRepository private constructor(
+    private val dbProvider: () -> FirebaseFirestore
+) {
+    constructor(db: FirebaseFirestore) : this({ db })
+
+    constructor(context: Context) : this({
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
-    )
+    })
 
-    private val auth = Firebase.auth
+    private val db: FirebaseFirestore by lazy { dbProvider() }
+    private val auth by lazy { Firebase.auth }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid

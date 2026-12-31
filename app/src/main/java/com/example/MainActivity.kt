@@ -105,7 +105,9 @@ import androidx.navigation.navArgument
 import com.example.ai.AiChatEngine
 import com.example.ai.AiMediaEngine
 import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
+import com.example.auth.authStateFlowOrNull
+import com.example.auth.isFirebaseConfigured
+import com.example.auth.safeCurrentUser
 import com.example.auth.signOut
 import com.example.data.firebase.FirestoreSyncRepository
 import com.example.data.local.StudioDatabase
@@ -147,9 +149,8 @@ import com.example.ui.theme.SmpAiStudioTheme
 import com.example.viewmodel.ChatViewModel
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.StudiosViewModel
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -196,15 +197,22 @@ fun SmpAiStudioRoot() {
     val scope = rememberCoroutineScope()
     val settingsStore = remember { AppSettingsDataStore(context.applicationContext) }
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle(initialValue = StudioSettings())
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    // Firebase is optional: without google-services.json no FirebaseApp
+    // exists and Firebase.auth throws IllegalStateException. In that
+    // case observe a constant null user so Guest Mode still works
+    // instead of crashing right after the splash screen.
+    val firebaseConfigured = remember { isFirebaseConfigured(context.applicationContext) }
+    val currentUser by remember(firebaseConfigured) {
+        authStateFlowOrNull() ?: flowOf<FirebaseUser?>(null)
+    }.collectAsStateWithLifecycle(initialValue = safeCurrentUser())
 
     var showSplash by remember { mutableStateOf(true) }
     var checkedStartupLock by remember { mutableStateOf(false) }
     var isAppLocked by remember { mutableStateOf(false) }
     var currentMood by remember { mutableStateOf(BackgroundMood.COSMIC_HOME) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(firebaseConfigured) {
+        if (!firebaseConfigured) return@LaunchedEffect
         val cm = CredentialManager.create(context)
         attemptAutoSignIn(
             context = context,
